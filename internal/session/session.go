@@ -31,11 +31,12 @@ var (
 	// backward compatibility with sessions and clients that predate the rename.
 	requestFilePattern       = regexp.MustCompile(`^(\d{5})_(?:cc_)?request\.json$`)
 	statusRequestFilePattern = regexp.MustCompile(`^(\d{5})_status_request_(\d{3})\.json$`)
+	updateRequestFilePattern = regexp.MustCompile(`^(\d{5})_update_request_(\d{3})\.json$`)
 	checkRequestFilePattern  = regexp.MustCompile(`^(\d{5})_check_request\.json$`)
 	execRequestFilePattern   = regexp.MustCompile(`^(\d{5})_exec_request\.json$`)
 	configRequestFilePattern = regexp.MustCompile(`^(\d{5})_config_request\.json$`)
 	cancelRequestFilePattern = regexp.MustCompile(`^(\d{5})_cancel_request\.json$`)
-	activityFilePattern      = regexp.MustCompile(`^\d{5}_(request|cc_request|response|cc_response|pid|ack|check_request|check_response|exec_request|exec_response|config_request|config_response|cancel_request|cancel_response|status_request_\d{3}|status_response_\d{3})\.json$`)
+	activityFilePattern      = regexp.MustCompile(`^\d{5}_(request|cc_request|response|cc_response|pid|ack|check_request|check_response|exec_request|exec_response|config_request|config_response|cancel_request|cancel_response|status_request_\d{3}|status_response_\d{3}|update_request_\d{3}|update_response_\d{3})\.json$`)
 )
 
 // SessionConf holds the per-session metadata stored in __session_conf.json.
@@ -461,4 +462,70 @@ func StatusRequestCounters(sessionFolderPath, ordinal string) ([]int, error) {
 // ordinal and counter within sessionFolderPath.
 func StatusResponsePathFor(sessionFolderPath, ordinal string, counter int) string {
 	return filepath.Join(sessionFolderPath, fmt.Sprintf("%s_status_response_%03d.json", ordinal, counter))
+}
+
+// PendingUpdateRequest describes one NNNNN_update_request_MMM.json file that has
+// no matching NNNNN_update_response_MMM.json yet.
+type PendingUpdateRequest struct {
+	Ordinal      string
+	Counter      int
+	Path         string // the NNNNN_update_request_MMM.json file
+	ResponsePath string // where its NNNNN_update_response_MMM.json is written
+}
+
+// PendingUpdateRequests returns every NNNNN_update_request_MMM.json in folder
+// that has no matching update response yet, in file-name order. The ordinal is
+// the running request being changed; it is not checked here.
+func PendingUpdateRequests(folder string) ([]PendingUpdateRequest, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, fmt.Errorf("read session folder %s: %w", folder, err)
+	}
+	var pending []PendingUpdateRequest
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		m := updateRequestFilePattern.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		counter, err := strconv.Atoi(m[2])
+		if err != nil {
+			continue // should never happen due to regex
+		}
+		responsePath := UpdateResponsePathFor(folder, m[1], counter)
+		if _, err := os.Stat(responsePath); err == nil {
+			continue
+		}
+		pending = append(pending, PendingUpdateRequest{
+			Ordinal:      m[1],
+			Counter:      counter,
+			Path:         filepath.Join(folder, e.Name()),
+			ResponsePath: responsePath,
+		})
+	}
+	return pending, nil
+}
+
+// UpdateResponsePathFor returns the path for the NNNNN_update_response_MMM.json
+// that answers update request number counter for the given ordinal.
+func UpdateResponsePathFor(sessionFolderPath, ordinal string, counter int) string {
+	return filepath.Join(sessionFolderPath, fmt.Sprintf("%s_update_response_%03d.json", ordinal, counter))
+}
+
+// ClaudeCodeRequestState reports whether a Claude Code request numbered ordinal
+// exists in sessionFolderPath, and whether it has been answered. The legacy
+// spellings (NNNNN_request.json, NNNNN_response.json) count too.
+func ClaudeCodeRequestState(sessionFolderPath, ordinal string) (exists, answered bool) {
+	exists = fileExists(filepath.Join(sessionFolderPath, ordinal+"_cc_request.json")) ||
+		fileExists(filepath.Join(sessionFolderPath, ordinal+"_request.json"))
+	answered = fileExists(filepath.Join(sessionFolderPath, ordinal+"_cc_response.json")) ||
+		fileExists(filepath.Join(sessionFolderPath, ordinal+"_response.json"))
+	return exists, answered
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

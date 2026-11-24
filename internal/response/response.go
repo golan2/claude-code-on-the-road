@@ -29,6 +29,8 @@ type Response struct {
 	SessionID    string          `json:"sessionId,omitempty"`
 	ClaudeResult json.RawMessage `json:"claudeResult,omitempty"`
 	Error        *ErrorDetail    `json:"error,omitempty"`
+	// RequestVersion is the last request version applied during the run.
+	RequestVersion int `json:"requestVersion,omitempty"`
 }
 
 type claudeOutput struct {

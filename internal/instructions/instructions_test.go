@@ -180,6 +180,12 @@ func TestRepoInstructionsAreConsistent(t *testing.T) {
 		}
 	})
 
+	t.Run("when_folder_is_checked_then_bootstrap_master_copy_is_present", func(t *testing.T) {
+		if _, err := os.Stat(filepath.Join(dir, BootstrapFile)); err != nil {
+			t.Errorf("%s must be kept in %s as the master copy: %v", BootstrapFile, FolderName, err)
+		}
+	})
+
 	t.Run("when_main_names_a_file_then_it_exists", func(t *testing.T) {
 		for _, m := range regexp.MustCompile("`([a-z0-9-]+\\.md)`").FindAllStringSubmatch(string(mainData), -1) {
 			if _, err := os.Stat(filepath.Join(dir, m[1])); err != nil {

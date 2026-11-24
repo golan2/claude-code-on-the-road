@@ -41,6 +41,80 @@ func TestSession_CheckRequests(t *testing.T) {
 	})
 }
 
+func TestUpdateRequests(t *testing.T) {
+	t.Run("when_update_has_no_response_then_it_is_pending", func(t *testing.T) {
+		folder := t.TempDir()
+		if err := os.WriteFile(filepath.Join(folder, "00003_update_request_001.json"), []byte(`{"prompt":"x"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := PendingUpdateRequests(folder)
+		if err != nil || len(pending) != 1 || pending[0].Ordinal != "00003" || pending[0].Counter != 1 {
+			t.Fatalf("pending = %v, error = %v", pending, err)
+		}
+	})
+
+	t.Run("when_update_has_a_response_then_it_is_not_pending", func(t *testing.T) {
+		folder := t.TempDir()
+		if err := os.WriteFile(filepath.Join(folder, "00003_update_request_001.json"), []byte(`{"prompt":"x"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(UpdateResponsePathFor(folder, "00003", 1), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := PendingUpdateRequests(folder)
+		if err != nil || len(pending) != 0 {
+			t.Fatalf("pending = %v, error = %v", pending, err)
+		}
+	})
+
+	t.Run("when_name_lacks_the_counter_then_it_is_not_an_update", func(t *testing.T) {
+		folder := t.TempDir()
+		for _, name := range []string{"00003_update_request.json", "00003_update_request_1.json"} {
+			if err := os.WriteFile(filepath.Join(folder, name), []byte(`{}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pending, err := PendingUpdateRequests(folder)
+		if err != nil || len(pending) != 0 {
+			t.Fatalf("pending = %v, error = %v", pending, err)
+		}
+	})
+
+	t.Run("when_update_file_is_only_activity_then_it_does_not_make_a_session", func(t *testing.T) {
+		root := t.TempDir()
+		folder := filepath.Join(root, "s")
+		if err := os.Mkdir(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "00003_update_request_001.json"), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		folders, err := DiscoverSessionFolders(root)
+		if err != nil || len(folders) != 0 {
+			t.Errorf("folders = %v, error = %v; want none", folders, err)
+		}
+	})
+
+	t.Run("when_claude_code_request_answered_then_state_says_so", func(t *testing.T) {
+		folder := t.TempDir()
+		if err := os.WriteFile(filepath.Join(folder, "00003_cc_request.json"), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if exists, answered := ClaudeCodeRequestState(folder, "00003"); !exists || answered {
+			t.Errorf("running: exists %v answered %v", exists, answered)
+		}
+		if err := os.WriteFile(CCResponsePathFor(folder, "00003"), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if exists, answered := ClaudeCodeRequestState(folder, "00003"); !exists || !answered {
+			t.Errorf("answered: exists %v answered %v", exists, answered)
+		}
+		if exists, _ := ClaudeCodeRequestState(folder, "00009"); exists {
+			t.Error("request 00009 reported as existing")
+		}
+	})
+}
+
 func TestDiscoverSessionFolders(t *testing.T) {
 	const request = "00001_config_request.json"
 

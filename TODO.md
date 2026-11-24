@@ -3,11 +3,15 @@
 ## Open
 1. TeamPlan repo with jira-team-plan skill auto-fetch (blocked on name decision)
 2. Document/extract skills-copy sync feature for team use
-3. every time the scanner runs it should update the [goapp_started.json] file with heartbeat field with current time (same format as startedAt).
-4. Never switch model without my permission
-5. Go over all the instructions and see what can be converted to a script to make the MD shorter and less cumbersome
+3. Never switch model without my permission
+4. Go over all the instructions and see what can be converted to a script to make the MD shorter and less cumbersome
+5. Rerunnable sessions
+6. Many sessions need the RepoList and the SkillList config. Every startup we should write them to some file in GoogleFolder ... or maybe all the config
+7. New request type devin_request: an exec request that knows how to run Devin, based on the existing devin-delegation skill. It needs a longer timeout than a normal exec request, and GoApp must never run two Devin requests in parallel: the second one is queued until the first finishes
+8. Allow 2 requests to run in parallel, even of the same type (exec, Devin, cc), as long as they use different workdirs. Two requests on the same workdir stay serial. Open question: does the Devin no-parallel rule in item 7 still apply across different workdirs?
 
 ## Done
+- goapp_started.json heartbeat rewritten on every scan (internal/startupmarker, wired in main.go poll loop)
 - Process cancellation: PID file and cancel request kill Claude Code process group
 - Brief summary in every request, merged into the log line
 - Repository list moved to GoApp config

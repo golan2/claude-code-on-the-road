@@ -288,6 +288,10 @@ func pollOnce(cfg *config.Config, inFlight *inFlightSessions, inFlightExecs, inF
 			}(folder, ordinal)
 		}
 
+		// Update requests for a running request are applied by its own watcher;
+		// the ones that can no longer reach a request are answered here.
+		rejectStaleUpdates(folder)
+
 		if inFlight.tryMark(folder) {
 			ordinal, requestFilePath, found, err := session.NextPendingRequest(folder)
 			if err != nil {
@@ -565,7 +569,9 @@ func processRequest(cfg *config.Config, folder, ordinal, requestFilePath string)
 	}
 
 	tracker := claudecode.NewProgressTracker()
+	tracker.SetRequestVersion(1) // the original prompt is version 1; each applied update adds one
 	statusDone := make(chan struct{})
+	updateDone := make(chan struct{})
 	var finished atomic.Bool
 	go func() {
 		defer recoverPanic(fmt.Sprintf("runStatusRequestWatcher[%s][request_%s]", sessionName, ordinal))
@@ -588,9 +594,11 @@ func processRequest(cfg *config.Config, folder, ordinal, requestFilePath string)
 				log.Printf("ERROR: %v", err)
 			}
 		},
+		OnSession: startUpdateRequestWatcher(folder, sessionName, ordinal, tracker, updateDone),
 	})
 	finished.Store(true)
 	close(statusDone)
+	close(updateDone)
 
 	if err == nil {
 		if invoked := tracker.InvokedSkills(); len(invoked) > 0 {
@@ -607,6 +615,7 @@ func processRequest(cfg *config.Config, folder, ordinal, requestFilePath string)
 	} else {
 		resp = response.Build(invokeResult)
 	}
+	resp.RequestVersion = tracker.RequestVersion()
 
 	if err := response.Write(session.ResponsePathFor(requestFilePath), resp); err != nil {
 		log.Printf("ERROR: %v", err)

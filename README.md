@@ -52,6 +52,19 @@ Every request file of any type may also carry a `brief` field — a short human-
 
 Plain `NNNNN_request.json` is still accepted by GoApp for backward compatibility only; new requests use `NNNNN_cc_request.json`. The same applies to responses: GoApp writes `NNNNN_cc_response.json`, and a request already answered under the legacy `NNNNN_response.json` name is never reprocessed. A legacy-named request gets a legacy-named response back, for backward compatibility only.
 
+### Live updates to a running request
+
+PC changes a Claude Code request while it runs by writing a new file, `NNNNN_update_request_MMM.json`. NNNNN is the number of the running request and MMM is a counter from `001`, like status requests. Its content is `{"prompt": "...", "brief": "..."}`. PC cannot edit files, so the original request is never changed. GoApp scans the session folder once a second while the request runs. Each update with a non-empty prompt is sent to the same running `claude` process as a stream-json user message: `The request was updated to version N and replaces version N-1. New request: <prompt>`. Each update is one more prompt version, so the first prompt is version 1. GoApp answers `NNNNN_update_response_MMM.json` with `status` `applied` and `requestVersion`, or `rejected` with a `message`. Claude reads the message at its next step boundary, so a tool call that is already running finishes first and is not interrupted.
+
+- The first prompt is written to claude's stdin, not passed as an argument (`claude -p --input-format stream-json`). Stdin stays open until the `result` event; then GoApp closes it, so the process exits on its own and the timeout handling is unchanged.
+- Only `prompt` can change during a run. `workdir`, `permissionMode`, `model`, `effort` and `timeout` are fixed when the run starts.
+- An update is rejected, with a clear message, when the request already has a response, when no Claude Code request with that number exists, when its prompt is empty or its JSON does not parse, or when the running request finished before the update was delivered. Updates for a request that is queued or running are left for its own watcher.
+- A file that does not read (for example a half-synced Drive file) is read again on the next tick.
+- `requestVersion` in the final response and in status snapshots is the last prompt version in effect. Each applied update is logged as `update NNN applied as version N`.
+- An in-place edit of `NNNNN_cc_request.json` (the former `version` field) is no longer read. Unknown fields are ignored, so a leftover `version` does nothing.
+
+What happens at a step boundary was checked by hand with Claude Code 2.1.293: an edit sent during a 25-second tool call was read after that call finished, and the final answer changed. Only one tool call was tested, on the Haiku model. The delivery path (stdin, update files, responses, `requestVersion`) is covered by unit tests and a fake `claude`. The update file itself was not yet tested end to end with a real run.
+
 ### Status requests
 
 While a Claude Code request is still in flight, PC can ask for a progress snapshot by writing `NNNNN_status_request_MMM.json`. If the underlying process is still running, GoApp replies with `NNNNN_status_response_MMM.json` containing elapsed time, the last tool call, and the partial output accumulated so far. If the request has already finished, no status response is written — the final response is authoritative instead.
@@ -113,6 +126,16 @@ GoApp spawns the `claude` CLI from an explicit absolute path, the required `clau
 
 The subprocess inherits GoApp's environment with one override: `USER` is forced to the real OS account name. On macOS Claude Code finds its login credential in the keychain under the account named by `$USER`, so a `USER` that differs from the real account makes every request fail with `Not logged in · Please run /login`.
 
+## Setting up PhoneClaude in a Claude Project
+
+PC needs one manual step in every Claude Project that should use CCOTR. Copy `bootstrap.md` into it by hand:
+
+1. Take `bootstrap.md` from the `_instructions/` folder. The master copy is in this repo; the same file is also in `_instructions/` under the Drive root.
+2. Open each Claude Project that should use CCOTR and add `bootstrap.md` to its project files.
+3. Do this for every project. A project without it does not know where the watch folder is.
+
+`bootstrap.md` holds the Drive root folder ID. PC cannot find that ID on its own, even though the rest of its instructions come from the `_instructions` folder in Drive. Nothing copies `bootstrap.md` into projects for you, and PC never reads it from Drive. If the root folder ID ever changes, update the master copy and paste the new one into every project.
+
 ## PC's instructions folder
 
 PC's instructions are several files, not one, so PC does not load every detail at once. `_instructions/instructions.md` is the main file: the rules, the relay overview, and a table naming the tool files, which PC opens only when a task needs them (`relay-details.md`, `continuity.md`, `shell.md`, and so on). The repo folder `_instructions/` is mirrored into `_instructions/` directly under the Drive root.
@@ -121,7 +144,9 @@ At every start GoApp compares the version line, `<!-- version: N -->`, which mus
 
 **Maintainers:** bump the version line by 1 whenever any file in `_instructions/` changes, otherwise the change never reaches Drive. A test checks that every file the main file names exists.
 
-`_instructions` is a reserved folder name, like `_archived`: the session scan skips both by name, so neither is ever a session and the archiver never touches them. `bootstrap.md` (PC's entry point) points at the `_instructions` folder. GoApp no longer syncs a root-level `instructions.md`; an old copy left in the Drive root is stale and can be deleted.
+**`bootstrap.md`** lives in `_instructions/` as the master copy, which is where you copy it from (see "Setting up PhoneClaude in a Claude Project" above). It is synced like any other `.md` file, but PC never reads it from Drive.
+
+`_instructions` is a reserved folder name, like `_archived`: the session scan skips both by name, so neither is ever a session and the archiver never touches them. GoApp no longer syncs a root-level `instructions.md`; an old copy left in the Drive root is stale and can be deleted.
 
 ## Pre-flight checks
 

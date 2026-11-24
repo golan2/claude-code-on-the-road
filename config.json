@@ -11,7 +11,7 @@
   ],
   "skillsCopyDir": "/tmp/ccotr-skills",
   "claudePath": "/opt/homebrew/bin/claude",
-  "archiveAfterDays": 30,
+  "archiveAfterDays": 7,
   "vpnCheckHost": "imugit.imubit.com",
   "environments": {
     "stg":  { "awsProfile": "imu-stage", "kubeContext": "ips" },
@@ -40,6 +40,7 @@
     { "nickname": "frontend-host", "path": "/Users/izikgolan/git/platform/frontend-host" },
     { "nickname": "idev", "path": "/Users/izikgolan/git/platform/idev" },
     { "nickname": "imu-claude", "path": "/Users/izikgolan/git/platform/imu-claude" },
+    { "nickname": "imu-cli", "path": "/Users/izikgolan/git/platform/imu-cli" },
     { "nickname": "imulator-service", "path": "/Users/izikgolan/git/platform/imulator-service" },
     { "nickname": "integration-tests", "path": "/Users/izikgolan/git/platform/integration-tests" },
     { "nickname": "job-management-service", "path": "/Users/izikgolan/git/platform/job-management-service" },

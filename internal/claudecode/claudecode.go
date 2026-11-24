@@ -27,6 +27,10 @@ type InvokeParams struct {
 	Timeout         time.Duration    // hard wall-clock limit for the subprocess
 	Progress        *ProgressTracker // optional; updated live as the subprocess streams events
 	OnLaunched      func(pid int)    // optional; called synchronously the moment cmd.Start() succeeds
+	// OnSession is optional; called once the prompt has been written to claude's
+	// stdin, with the handle used to send later messages (live edits). The handle
+	// stops accepting messages when the result event arrives.
+	OnSession func(*Session)
 }
 
 // InvokeResult holds the outcome of a claude CLI invocation.
@@ -42,17 +46,21 @@ type Progress struct {
 	ElapsedSeconds float64 `json:"elapsedSeconds"`
 	LastToolCall   string  `json:"lastToolCall,omitempty"`
 	PartialOutput  string  `json:"partialOutput,omitempty"`
+	// RequestVersion is the last request version applied to the running claude
+	// process (see the request's version field).
+	RequestVersion int `json:"requestVersion,omitempty"`
 }
 
 // ProgressTracker accumulates progress from a streaming claude invocation.
 // Snapshot is safe to call concurrently with the in-flight Invoke call that
 // owns the tracker, so a caller can poll it on a timer to write status files.
 type ProgressTracker struct {
-	mu            sync.Mutex
-	startedAt     time.Time
-	lastToolCall  string
-	partialOutput string
-	invokedSkills map[string]bool
+	mu             sync.Mutex
+	startedAt      time.Time
+	lastToolCall   string
+	partialOutput  string
+	invokedSkills  map[string]bool
+	requestVersion int
 }
 
 // NewProgressTracker starts a tracker with its clock running from now.
@@ -68,7 +76,22 @@ func (t *ProgressTracker) Snapshot() Progress {
 		ElapsedSeconds: time.Since(t.startedAt).Seconds(),
 		LastToolCall:   t.lastToolCall,
 		PartialOutput:  t.partialOutput,
+		RequestVersion: t.requestVersion,
 	}
+}
+
+// SetRequestVersion records the request version now in effect for the run.
+func (t *ProgressTracker) SetRequestVersion(v int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.requestVersion = v
+}
+
+// RequestVersion returns the request version last recorded with SetRequestVersion.
+func (t *ProgressTracker) RequestVersion() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.requestVersion
 }
 
 func (t *ProgressTracker) recordToolCall(name string) {
@@ -158,6 +181,10 @@ func Invoke(params InvokeParams) (*InvokeResult, error) {
 	// timeout (claude may spawn subprocesses like bash tool calls).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("claudecode: failed to attach stdin pipe: %w", err)
+	}
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("claudecode: failed to attach stdout pipe: %w", err)
@@ -173,6 +200,19 @@ func Invoke(params InvokeParams) (*InvokeResult, error) {
 		params.OnLaunched(cmd.Process.Pid)
 	}
 
+	// The prompt goes in as the first stream-json user message. Input stays open
+	// until the result event, so later messages (live edits) can still be sent.
+	session := newSession(stdinPipe)
+	if err := session.Send(params.Prompt); err != nil {
+		session.closeInput()
+		killProcessGroup(cmd)
+		_ = cmd.Wait()
+		return nil, fmt.Errorf("claudecode: failed to send prompt: %w", err)
+	}
+	if params.OnSession != nil {
+		params.OnSession(session)
+	}
+
 	var finalLine string
 	scanDone := make(chan struct{})
 	go func() {
@@ -186,7 +226,13 @@ func Invoke(params InvokeParams) (*InvokeResult, error) {
 			}
 			finalLine = line
 			handleStreamLine(line, params.Progress)
+			if isResultEvent(line) {
+				// The run is over. Closing input lets claude exit on its own, and
+				// refuses any edit that arrives after this point.
+				session.closeInput()
+			}
 		}
+		session.closeInput()
 	}()
 
 	runErr := cmd.Wait()
@@ -262,10 +308,21 @@ func claudeEnv() []string {
 	return env
 }
 
-// buildArgs constructs the CLI argument slice from the given params.
+// isResultEvent reports whether line is the final "result" event of a run.
+func isResultEvent(line string) bool {
+	var ev struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "result"
+}
+
+// buildArgs constructs the CLI argument slice from the given params. The prompt
+// is not an argument: it is written to stdin as the first stream-json message
+// (see Invoke), which lets later messages reach the same process.
 func buildArgs(params InvokeParams) []string {
 	args := []string{
-		"-p", params.Prompt,
+		"-p",
+		"--input-format", "stream-json",
 		"--output-format", "stream-json",
 		"--verbose", // required by the claude CLI when --print is combined with stream-json
 		"--permission-mode", params.PermissionMode,

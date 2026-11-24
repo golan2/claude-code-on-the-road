@@ -24,6 +24,10 @@ const (
 
 	// MainFile is the file inside FolderName whose first line carries the version.
 	MainFile = "instructions.md"
+
+	// BootstrapFile is the master copy of the bootstrap Izik pastes into each
+	// Claude Project. It is synced like any other .md file; PC never reads it.
+	BootstrapFile = "bootstrap.md"
 )
 
 // versionPattern matches the "<!-- version: N -->" line that must be the first
