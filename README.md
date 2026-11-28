@@ -36,7 +36,7 @@ The other keys (`models`, `claudePath`, `skillsCopyDir`, `skillPaths`, `skillsCo
 
 ### Concurrency and timeouts
 
-Claude Code requests in the same session folder run strictly one at a time, in ordinal order. Different session folders run in parallel, up to `maxConcurrentSessions`. Exec and config requests bypass the per-session lock entirely.
+Claude Code requests in the same session folder run strictly one at a time, in ordinal order. Different session folders run in parallel, up to `maxConcurrentSessions`. Exec, config and Frontegg requests bypass the per-session lock entirely.
 
 When a Claude Code request or exec command exceeds its timeout (the request's `timeout`, or `defaultTimeout` when it has none), GoApp kills the whole process group, so Claude's own child processes aren't left orphaned. A Claude Code `timeout` response carries an error message and no output; an exec `timeout` response keeps the output produced before the kill.
 
@@ -85,20 +85,34 @@ A session can be **no-CC**: bootstrapped entirely by exec-requests, never invoki
 
 ### Config requests
 
-`NNNNN_config_request.json` looks up a single key from GoApp's own `config.json` (currently the repository list and the acronym map) and gets back `NNNNN_config_response.json` with either a `value` or an `error`. These are answered synchronously — no subprocess, no ack file — and, like exec-requests, aren't blocked by the Claude Code lock.
+`NNNNN_config_request.json` looks up a single key from GoApp's own `config.json` (or the computed key `actions`, which describes the action registry: names, args, defaults, timeouts) and gets back `NNNNN_config_response.json` with either a `value` or an `error`. These are answered synchronously — no subprocess, no ack file — and, like exec-requests, aren't blocked by the Claude Code lock.
+
+### Action requests
+
+`NNNNN_action_request.json` carries `{"action": "<kebab-case name>", "args": {...}, "brief": "..."}` and is answered with `NNNNN_action_response.json`: `{"action", "status", "message", "result", "validActions", "durationMs"}`. Actions are operations GoApp runs in-process: `frontegg-init`, `frontegg-refresh`, `frontegg-status`, `archive` and `unarchive`. The registry lives in `internal/actions`: each entry has arg specs, a timeout and an optional lock group (archive and unarchive share one; a second one is refused with `archive busy`, not queued). Requests and args are decoded strictly, `brief` is required, and an unknown or missing name gets status `error` with `validActions`. Each action picks its own status words. Actions are dispatched at once in their own goroutines, outside the per-session Claude Code lock, with their own in-flight set. They get no pid file and no status, and a cancel request for an action number is refused. There is no dry run.
+
+### Frontegg actions
+
+Prod REST calls need a Frontegg JWT, which existing tooling reads from `~/.frontegg` (one line, mode 0600). GoApp owns the OAuth login and refresh for it. `frontegg-init` and `frontegg-refresh` take `args.realm` (`prod` or `stage`, default prod); `frontegg-status` takes no args. The response `status` is the Frontegg word itself (`signed_in`, `refreshed`, `login_needed`, `error`, `valid`, `expired`, `missing`), `message` explains an error, and `result` carries `validUntil` (RFC3339) and `refreshFileAge` where they apply. Responses never contain a token, the authorize URL, a state or a code. The old `NNNNN_frontegg_request.json` type is removed.
+
+- `frontegg-init` runs the OAuth authorization-code + PKCE login against the configured realm: it opens the Mac's browser at `{baseURL}/oauth/authorize` and listens for the callback on `localhost:8080/auth/callback` (about 5 minutes). On success it writes the refresh token to `~/.frontegg-refresh` and the access JWT to `~/.frontegg`, both mode 0600, and answers `signed_in` with `validUntil`. A request file older than 10 minutes when picked up is refused, and only one login runs at a time (a second one gets `login already in progress`). If the browser can't be opened the authorize URL goes to the GoApp log, never to the response, and the response tells PC to check the Mac log. A manual sign-in from that URL still returns `signed_in`.
+- `frontegg-refresh` rotates the tokens now, under `~/.frontegg-refresh.lock` and an in-process mutex, using the refresh token in `~/.frontegg-refresh`. Frontegg rotates refresh tokens, so the new one is persisted before anything else. It answers `refreshed` (with `validUntil`), `login_needed` on a 400, 401 or 403 (PC then sends `frontegg-init`), or `error` after the configured retries. There is no automatic refresh anywhere.
+- `frontegg-status` is read-only and never calls the IdP: it reads the stored JWT's `exp` and the refresh file's mtime and answers `valid`, `expired` or `missing`, with `validUntil` and `refreshFileAge`.
+
+The `frontegg` section of `config.json` holds the two realms, each with `baseURL` and `clientId`, plus `refreshAttempts` (default 5; the backoff between attempts is 30s, 60s, 120s, 120s). `environments.<env>.frontegg` still only turns on the read-only `~/.frontegg` expiry check in a check request.
 
 ### Session lifecycle
 
 - **New sessions** start with any request (`00001_cc_request.json`, or `00001_exec_request.json` for a no-CC session). `workdir` is optional on every request type: the first request that carries one sets it, after which it is immutable — a new repository always means a new session folder. A session with no `workdir` runs in `/tmp` (the least harmful place), and a later request that carries a `workdir` sets it. The working directory is fixed by design, so one session always stays tied to one repository; this is a rule GoApp enforces, not a limit of `claude --resume`.
 - **Session folder access.** Every Claude Code invocation gets the session's own folder through `--add-dir` (alongside `skillsCopyDir`), which is what makes files dropped into a session folder readable to Claude Code.
 - **PID files** (`NNNNN_pid.json`) record the Claude Code process ID for a given request as soon as it launches, well before the final response is ready. A missing PID file after a reasonable delay signals something failed before Claude Code even launched.
-- **Archiving** moves a finished session folder into the root's `_archived` folder, after which GoApp stops scanning it entirely. GoApp does this itself at every start (see "Archiver"); PC can also move a named session there, and can move one back out.
+- **Archiving** zips a finished session folder into the root's `_archived` folder, after which GoApp stops scanning it entirely. GoApp does this itself at every start, and PC can archive and unarchive with the `archive` and `unarchive` actions (see "Archiver").
 
 ### `__session_conf.json`
 
 Every session folder that has ever run a regular request or a no-CC-bootstrapping exec-request gets a `__session_conf.json`, written and owned entirely by GoApp — PC has no need to read or write it. It holds the session's `workdir` (empty until a request carries one), its `permissionMode`, and the Claude Code `sessionId` to resume (empty for a no-CC session that hasn't invoked Claude Code yet). GoApp creates it when the first Claude Code or exec request is written into the folder.
 
-Any request type makes a folder a session and gets handled: GoApp scans for `_cc_request.json`, `_exec_request.json` and `_config_request.json` files alike, and no request needs a prior request or a `workdir` to be answered. Config requests never touch `__session_conf.json` at all.
+Any request type makes a folder a session and gets handled: GoApp scans for `_cc_request.json`, `_exec_request.json`, `_config_request.json`, `_check_request.json` and `_action_request.json` files alike, and no request needs a prior request or a `workdir` to be answered. Config requests never touch `__session_conf.json` at all.
 
 ## Models and effort
 
@@ -163,9 +177,19 @@ An unknown `env` fails and lists the known ones. A check request cannot be cance
 
 ## Archiver
 
-When `archiveAfterDays` is set in `config.json` (a positive number; absent or 0 turns it off, a negative number stops startup), GoApp archives idle sessions once at every start, before polling begins, so nothing is in flight. A session is idle when the newest modification time of its request, response and pid files is older than that many days. It is zipped to `_archived/<name>.zip` (entries under `<name>/`) and the folder is deleted once the zip is complete. An old unanswered request does not protect a folder. A session whose zip already exists is skipped and logged. The same pass also zips any plain folder found inside `_archived` (a session moved there by hand). When anything was archived GoApp logs one line, `archiver: archived N (idle > D days) {a,b,c}`, and one more, `archiver: zipped N unzipped folders in _archived {...}`, for the hand-moved ones.
+The startup archiver and the `archive` action share one code path (`internal/archiver`). When `archiveAfterDays` is set in `config.json` (a positive number; absent or 0 turns it off, a negative number stops startup), GoApp archives idle sessions once at every start, before polling begins. A session is idle when the newest modification time of its request, response and pid files (or of its `__unarchived_at.json` marker) is older than that many days. An old unanswered request does not protect a folder.
 
-Drive Desktop may refresh file times on a re-sync, which can only make a folder look newer (not archived), never older. A session unzipped back to the root keeps its old file times, so it is archived again at the next start unless a new request has arrived in it.
+Each session is zipped to `_archived/<name>.zip` (entries under `<name>/`). The zip is written as `.tmp`, flushed, reopened and read back in full (CRC, names, sizes), then renamed into place. The folder is then listed again and deleted only if nothing changed (on the Drive volume a delete goes to the Drive trash). The context is checked per file and at least every MiB inside large files, so a timeout stops inside a big session without deleting it. A session whose zip already exists is skipped. The same startup pass also zips any plain folder found inside `_archived` (a session moved there by hand). GoApp logs `archiver: archived N (idle > D days) {a,b,c}` and `archiver: zipped N unzipped folders in _archived {...}` when either part did something.
+
+**Size limit.** A session folder whose total size is over `archiveMaxFolderMB` (default 100) is never archived: GoApp logs a WARN with the folder and its size, reports it under `skipped` with the size, and writes `__too_large.json` (size, limit, flaggedAt) into it. Every response later written into that folder (Claude Code, exec, config, check, cancel, status, update and action) goes through `response.Marshal`, which adds a top-level `warning` with the size and the limit: on the first response after flagging, then only after the folder grew by `archiveWarnGrowthMB` (default 100) beyond the last warned size, which is kept in the marker. Requests are never refused or delayed. Once the folder is back under the limit the marker is removed.
+
+**The archive action** takes `sessions` and/or `olderThanDays` or `olderThan` (a local `YYYY-MM-DD` date). It never archives the requesting session, and it claims each folder so the poll loop skips it while it is zipped and deleted. Its result reports `zipped`, `deleted`, `skipped` (with reasons) and `totals` in bytes.
+
+**The unarchive action** restores `_archived/<session>.zip`: it checks every entry stays under `<session>/`, extracts into `_archived/.restore-<session>` (never scanned), verifies each entry, writes `__unarchived_at.json` so the next start does not archive it again, renames the folder into the root in one step, and then deletes the zip. It never overwrites an existing folder and has no size limit.
+
+Archiving finished requests inside a session that stays active ("mini archive") is not built yet.
+
+Drive Desktop may refresh file times on a re-sync, which can only make a folder look newer (not archived), never older.
 
 ## Logging
 

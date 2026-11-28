@@ -93,7 +93,7 @@ func checksFor(cfg *config.Config, env config.Environment) []checkSpec {
 				}
 				return out, true
 			},
-			Fix: "Izik opens https://internal-proxy.apps.imubit.com/login, clicks Copy and saves the token to ~/.frontegg",
+			Fix: "send the frontegg-init action at the Mac (NNNNN_action_request.json with action frontegg-init) to sign in and write ~/.frontegg",
 		})
 	}
 	if len(cfg.SkillPaths) > 0 {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/golan2/claude-code-on-the-road/internal/actions"
 	"github.com/golan2/claude-code-on-the-road/internal/applog"
 	"github.com/golan2/claude-code-on-the-road/internal/archiver"
 	"github.com/golan2/claude-code-on-the-road/internal/claudecode"
@@ -143,13 +145,31 @@ func main() {
 	inFlightExecs := &inFlightKeyed{processing: make(map[string]bool)}
 	inFlightConfigs := &inFlightKeyed{processing: make(map[string]bool)}
 	inFlightCancels := &inFlightKeyed{processing: make(map[string]bool)}
+	guard := newFolderGuard()
 	sem := make(chan struct{}, cfg.MaxConcurrentSessions)
+
+	fronteggMgr := newFronteggManager(cfg)
+	if accessPath, refreshPath, _, err := defaultFronteggPaths(); err == nil {
+		warnFronteggFilePermissions(accessPath, refreshPath)
+	}
+	acts := newActionRunner(newActionRegistry(cfg, fronteggMgr, guard), guard)
 
 	printRecentSessions(cfg.WatchFolder)
 
+	// Every response written into a folder the archiver flagged as too large
+	// warns PC about it, so the folder gets cleaned up instead of silently
+	// never being archived.
+	if cfg.ArchiveMaxFolderMB > 0 {
+		limitBytes := int64(cfg.ArchiveMaxFolderMB) << 20
+		growthBytes := int64(cfg.ArchiveWarnGrowthMB) << 20
+		response.FolderWarning = func(folder string) string {
+			return archiver.FolderWarning(folder, limitBytes, growthBytes, time.Now())
+		}
+	}
+
 	// Archive idle sessions before polling starts, so nothing is in flight.
 	if cfg.ArchiveAfterDays > 0 {
-		archiver.Run(cfg.WatchFolder, cfg.ArchiveAfterDays, time.Now(), log.Printf)
+		archiver.Run(context.Background(), cfg.WatchFolder, cfg.ArchiveAfterDays, cfg.ArchiveMaxFolderMB, time.Now(), log.Printf)
 	}
 
 	runSkillsCopy(cfg)
@@ -169,7 +189,7 @@ func main() {
 		if err := startup.Write(time.Now()); err != nil {
 			log.Printf("ERROR: %v", err)
 		}
-		pollOnce(cfg, inFlight, inFlightExecs, inFlightConfigs, inFlightCancels, sem)
+		pollOnce(cfg, inFlight, inFlightExecs, inFlightConfigs, inFlightCancels, acts, sem)
 	}
 }
 
@@ -263,13 +283,23 @@ func printRecentSessions(watchFolder string) {
 	}
 }
 
-func pollOnce(cfg *config.Config, inFlight *inFlightSessions, inFlightExecs, inFlightConfigs, inFlightCancels *inFlightKeyed, sem chan struct{}) {
+func pollOnce(cfg *config.Config, inFlight *inFlightSessions, inFlightExecs, inFlightConfigs, inFlightCancels *inFlightKeyed, acts *actionRunner, sem chan struct{}) {
 	folders, err := session.DiscoverSessionFolders(cfg.WatchFolder)
 	if err != nil {
 		log.Printf("ERROR: %v", err)
 		return
 	}
+	// The folder guard is held for the whole scan: an archive action claims
+	// a folder through the same mutex, so once its claim returns there is no
+	// scan between that check and the dispatch of a request into the folder
+	// it is about to zip and delete. Held folders are skipped outright —
+	// even a pending request in one must wait for the archive to finish.
+	acts.guard.mu.Lock()
+	defer acts.guard.mu.Unlock()
 	for _, folder := range folders {
+		if acts.guard.isHeld(folder) {
+			continue
+		}
 		// Cancel requests are checked before the folder's in-flight gate, since
 		// the gate stays held for the whole Claude Code run they need to interrupt.
 		cancelOrdinals, err := session.PendingCancelRequests(folder)
@@ -358,9 +388,14 @@ func pollOnce(cfg *config.Config, inFlight *inFlightSessions, inFlightExecs, inF
 			go func(folder, ordinal, path string) {
 				defer recoverPanic(fmt.Sprintf("processConfigRequest[%s][config_%s]", filepath.Base(folder), ordinal))
 				defer inFlightConfigs.unmark(key)
-				processConfigRequest(cfg, folder, ordinal, path)
+				processConfigRequest(cfg, acts.registry, folder, ordinal, path)
 			}(folder, configReq.Ordinal, configReq.Path)
 		}
+
+		// Action requests likewise bypass the per-session lock: an action is
+		// not a prompt and must answer (or refuse a busy group) even while a
+		// Claude Code request is running in this folder.
+		acts.pollActions(folder)
 	}
 }
 
@@ -680,11 +715,7 @@ func processCancelRequest(folder, ordinal string) {
 	sessionName := filepath.Base(folder)
 	resp := cancelClaudeCode(folder, ordinal)
 
-	data, err := json.MarshalIndent(resp, "", "  ")
-	if err == nil {
-		err = os.WriteFile(session.CancelResponsePathFor(folder, ordinal), data, 0o644)
-	}
-	if err != nil {
+	if err := response.Write(session.CancelResponsePathFor(folder, ordinal), resp); err != nil {
 		log.Printf("ERROR: %v", err)
 		return
 	}
@@ -702,6 +733,9 @@ func processCancelRequest(folder, ordinal string) {
 func cancelClaudeCode(folder, ordinal string) cancelResponse {
 	if _, err := os.Stat(filepath.Join(folder, ordinal+"_check_request.json")); err == nil {
 		return cancelResponse{Status: "error", Message: "check requests cannot be cancelled"}
+	}
+	if _, err := os.Stat(filepath.Join(folder, ordinal+"_action_request.json")); err == nil {
+		return cancelResponse{Status: "error", Message: "actions cannot be cancelled"}
 	}
 	// Ordinals are unique across request types, so the ordinal identifies
 	// either a Claude Code request or an exec request.
@@ -781,13 +815,10 @@ func runStatusRequestWatcher(
 	}
 }
 
+// writeStatusResponse writes one status snapshot through response.Write, like
+// every other response, so it also carries the too-large folder warning.
 func writeStatusResponse(path string, p claudecode.Progress) {
-	data, err := json.MarshalIndent(p, "", "  ")
-	if err != nil {
-		log.Printf("ERROR: %v", err)
-		return
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := response.Write(path, p); err != nil {
 		log.Printf("ERROR: %v", err)
 	}
 }
@@ -972,7 +1003,7 @@ func loadConfigRequest(path string) (*configRequestPayload, error) {
 // processConfigRequest answers a config-request synchronously — there is no
 // subprocess to launch and therefore no ack file, just an immediate
 // NNNNN_config_response.json written from the in-memory cfg.
-func processConfigRequest(cfg *config.Config, folder, ordinal, configRequestFilePath string) {
+func processConfigRequest(cfg *config.Config, registry *actions.Registry, folder, ordinal, configRequestFilePath string) {
 	sessionName := filepath.Base(folder)
 
 	payload, err := loadConfigRequest(configRequestFilePath)
@@ -982,7 +1013,7 @@ func processConfigRequest(cfg *config.Config, folder, ordinal, configRequestFile
 	}
 	log.Printf("[%s][%s_config][REQ]%s\n", sessionName, ordinal, briefSuffix(payload.Brief))
 
-	resp := response.BuildConfig(cfg, payload.Key)
+	resp := buildConfigResponse(cfg, registry, payload.Key)
 	if err := response.Write(session.ConfigResponsePathFor(configRequestFilePath), resp); err != nil {
 		log.Printf("ERROR: %v", err)
 	}
@@ -993,6 +1024,17 @@ func processConfigRequest(cfg *config.Config, folder, ordinal, configRequestFile
 	} else {
 		log.Printf("[%s][%s_config][RES] [ok]%s\n", sessionName, ordinal, suffix)
 	}
+}
+
+// buildConfigResponse resolves a config-request key. The computed key
+// "actions" is not a config.json field — it describes the action registry
+// instead, so PC can discover which actions exist and what args they take.
+// Every other key is looked up in cfg by reflection as before.
+func buildConfigResponse(cfg *config.Config, registry *actions.Registry, key string) *response.ConfigResponse {
+	if key == "actions" {
+		return &response.ConfigResponse{Key: key, Value: registry.Describe()}
+	}
+	return response.BuildConfig(cfg, key)
 }
 
 func writeConfigError(configRequestFilePath, ordinal, sessionName, brief, message string) {

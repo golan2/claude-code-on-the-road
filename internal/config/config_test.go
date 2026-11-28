@@ -69,6 +69,74 @@ func TestConfig_Environments(t *testing.T) {
 	})
 }
 
+func TestConfig_ArchiveMaxFolderMB(t *testing.T) {
+	t.Run("when_key_absent_then_defaults_to_100", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ArchiveMaxFolderMB != 100 {
+			t.Errorf("ArchiveMaxFolderMB = %d, want 100", cfg.ArchiveMaxFolderMB)
+		}
+	})
+
+	t.Run("when_key_set_then_value_is_used", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, map[string]any{"archiveMaxFolderMB": 250}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ArchiveMaxFolderMB != 250 {
+			t.Errorf("ArchiveMaxFolderMB = %d, want 250", cfg.ArchiveMaxFolderMB)
+		}
+	})
+
+	t.Run("when_key_negative_then_load_fails", func(t *testing.T) {
+		_, err := Load(writeConfig(t, map[string]any{"archiveMaxFolderMB": -1}))
+		if err == nil || !strings.Contains(err.Error(), "archiveMaxFolderMB") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+}
+
+func TestConfig_ArchiveWarnGrowthMB(t *testing.T) {
+	t.Run("when_key_absent_then_defaults_to_100", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ArchiveWarnGrowthMB != 100 {
+			t.Errorf("ArchiveWarnGrowthMB = %d, want 100", cfg.ArchiveWarnGrowthMB)
+		}
+	})
+
+	t.Run("when_key_zero_then_defaults_to_100", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, map[string]any{"archiveWarnGrowthMB": 0}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ArchiveWarnGrowthMB != 100 {
+			t.Errorf("ArchiveWarnGrowthMB = %d, want 100", cfg.ArchiveWarnGrowthMB)
+		}
+	})
+
+	t.Run("when_key_set_then_value_is_used", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, map[string]any{"archiveWarnGrowthMB": 25}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ArchiveWarnGrowthMB != 25 {
+			t.Errorf("ArchiveWarnGrowthMB = %d, want 25", cfg.ArchiveWarnGrowthMB)
+		}
+	})
+
+	t.Run("when_key_negative_then_load_fails", func(t *testing.T) {
+		_, err := Load(writeConfig(t, map[string]any{"archiveWarnGrowthMB": -1}))
+		if err == nil || !strings.Contains(err.Error(), "archiveWarnGrowthMB") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+}
+
 func TestLoadTimeout(t *testing.T) {
 	t.Run("when_only_timeoutMinutes_then_falls_back_and_warns", func(t *testing.T) {
 		cfg, err := Load(writeConfig(t, map[string]any{"timeoutMinutes": 7}))

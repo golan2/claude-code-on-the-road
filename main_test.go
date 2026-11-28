@@ -1,10 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/golan2/claude-code-on-the-road/internal/archiver"
+	"github.com/golan2/claude-code-on-the-road/internal/config"
+	"github.com/golan2/claude-code-on-the-road/internal/response"
 )
 
 func TestEffectiveTimeout(t *testing.T) {
@@ -115,6 +120,70 @@ func TestTimeoutParsing(t *testing.T) {
 	t.Run("when_timeout_is_not_a_number_then_load_fails", func(t *testing.T) {
 		if _, err := loadExecRequest(write(t, "exec_bad.json", `{"command":"echo hi","timeout":"ten"}`)); err == nil {
 			t.Error("want error for a non-numeric timeout")
+		}
+	})
+}
+
+func TestProcessConfigRequest(t *testing.T) {
+	const (
+		limitBytes  = 1 << 10 // 1 KiB: the session folder below is well over it
+		growthBytes = 1 << 20 // 1 MiB: far more than one config response adds
+	)
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "big.bin"), make([]byte, 4*limitBytes), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marker, err := json.Marshal(archiver.TooLargeMarker{SizeBytes: 4 * limitBytes, LimitBytes: limitBytes, FlaggedAt: time.Now().Format(time.RFC3339)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, archiver.TooLargeMarkerName), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	response.FolderWarning = func(f string) string {
+		return archiver.FolderWarning(f, limitBytes, growthBytes, time.Now())
+	}
+	t.Cleanup(func() { response.FolderWarning = nil })
+	cfg := &config.Config{PollIntervalSeconds: 7}
+	registry := testActionRegistry()
+
+	// answer writes config request ordinal, answers it, and returns the
+	// response as raw top-level keys.
+	answer := func(t *testing.T, ordinal string) map[string]json.RawMessage {
+		t.Helper()
+		path := filepath.Join(folder, ordinal+"_config_request.json")
+		if err := os.WriteFile(path, []byte(`{"key":"pollIntervalSeconds","brief":"read poll interval"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		processConfigRequest(cfg, registry, folder, ordinal, path)
+		data, err := os.ReadFile(filepath.Join(folder, ordinal+"_config_response.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	t.Run("when_first_response_in_a_flagged_folder_then_it_carries_a_warning", func(t *testing.T) {
+		got := answer(t, "00001")
+		if _, ok := got["warning"]; !ok {
+			t.Errorf("response = %s, want a warning", got)
+		}
+		if string(got["value"]) != "7" {
+			t.Errorf("value = %s, want 7", got["value"])
+		}
+	})
+
+	t.Run("when_folder_has_not_grown_by_the_step_then_next_response_has_no_warning", func(t *testing.T) {
+		got := answer(t, "00002")
+		if w, ok := got["warning"]; ok {
+			t.Errorf("warning = %s, want none", w)
+		}
+		if string(got["value"]) != "7" {
+			t.Errorf("value = %s, want 7", got["value"])
 		}
 	})
 }

@@ -13,6 +13,11 @@
   "claudePath": "/opt/homebrew/bin/claude",
   "archiveAfterDays": 7,
   "vpnCheckHost": "imugit.imubit.com",
+  "frontegg": {
+    "prod":  { "baseURL": "https://app-xiz1qvwhm6js.frontegg.com", "clientId": "cc7c89be-77fd-491e-a328-5548c3fe8c42" },
+    "stage": { "baseURL": "https://verify.stage.imubit.com",       "clientId": "1eb7b186-83a7-427b-bfd2-0e5ad0957f01" },
+    "refreshAttempts": 5
+  },
   "environments": {
     "stg":  { "awsProfile": "imu-stage", "kubeContext": "ips" },
     "prod": { "awsProfile": "ip", "frontegg": true }

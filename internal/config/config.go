@@ -18,6 +18,9 @@ const (
 	defaultExecOutputMaxChars        = 30000
 	defaultLogFile                   = "goapp.log"
 	defaultSkillsCopyIntervalSeconds = 300
+	defaultFronteggRefreshAttempts   = 5
+	defaultArchiveMaxFolderMB        = 100
+	defaultArchiveWarnGrowthMB       = 100
 )
 
 // Model is one entry of the models config list: a model PC may choose with the
@@ -77,6 +80,12 @@ type SimpleRepository struct {
 //   - ArchiveAfterDays: at every GoApp start, session folders with no request/response/pid activity for
 //     this many days are moved into the "_archived" folder. Absent or 0 means archiving is off (no default);
 //     a negative value fails Load.
+//   - ArchiveMaxFolderMB: the largest session folder, in MB, the archiver will zip. A bigger folder is
+//     kept, flagged with a __too_large.json marker and reported, so one huge folder cannot stall startup
+//     or fill the Drive. Defaults to 100 when absent or 0; a negative value fails Load.
+//   - ArchiveWarnGrowthMB: how much, in MB, a flagged (__too_large.json) session folder must grow past the
+//     size PC was last warned about before the next response warns again, so a big session is not nagged
+//     on every answer. Defaults to 100 when absent or 0; a negative value fails Load.
 //   - Models: the models PC may select per session with the "model" request field, read by PC with a
 //     config-request on key "models". Absent means no model can be selected and requests use claude's
 //     own default. Names must be unique and every entry needs a name and an id.
@@ -104,13 +113,35 @@ type Config struct {
 	SkillsCopyIntervalSeconds int                `json:"skillsCopyIntervalSeconds"`
 	ClaudePath                string             `json:"claudePath"`
 	ArchiveAfterDays          int                `json:"archiveAfterDays"`
+	ArchiveMaxFolderMB        int                `json:"archiveMaxFolderMB"`
+	ArchiveWarnGrowthMB       int                `json:"archiveWarnGrowthMB"`
 	Models                    []Model            `json:"models"`
 	VpnCheckHost              string             `json:"vpnCheckHost"`
 	// Environments maps an environment name (stg, prod) to its AWS profile and kube context.
 	Environments map[string]Environment `json:"environments"`
+	// Frontegg holds the OAuth realms for Frontegg actions. Absent means
+	// Frontegg actions are answered with a "not configured" error.
+	Frontegg *FronteggConfig `json:"frontegg"`
 	// Warnings are notices produced by Load, such as a deprecated key. They are
 	// not config.json keys, so they are excluded from config-requests.
 	Warnings []string `json:"-"`
+}
+
+// FronteggRealm holds the OAuth settings for one Frontegg realm (prod or
+// stage): the tenant base URL the OAuth calls go to and the public client id.
+type FronteggRealm struct {
+	BaseURL  string `json:"baseURL"`
+	ClientID string `json:"clientId"`
+}
+
+// FronteggConfig is the "frontegg" section of config.json: the OAuth realms
+// a Frontegg action may sign in to (prod is the default) and how many times
+// a refresh is retried before it gives up. Both realms need a baseURL and a
+// clientId; RefreshAttempts defaults to 5.
+type FronteggConfig struct {
+	Prod            FronteggRealm `json:"prod"`
+	Stage           FronteggRealm `json:"stage"`
+	RefreshAttempts int           `json:"refreshAttempts"`
 }
 
 // Environment is what the pre-flight check and PC's own aws/kubectl commands
@@ -204,6 +235,15 @@ func applyDefaults(cfg *Config) {
 	for i, p := range cfg.SkillPaths {
 		cfg.SkillPaths[i] = expandHome(p)
 	}
+	if cfg.ArchiveMaxFolderMB == 0 {
+		cfg.ArchiveMaxFolderMB = defaultArchiveMaxFolderMB
+	}
+	if cfg.ArchiveWarnGrowthMB == 0 {
+		cfg.ArchiveWarnGrowthMB = defaultArchiveWarnGrowthMB
+	}
+	if cfg.Frontegg != nil && cfg.Frontegg.RefreshAttempts == 0 {
+		cfg.Frontegg.RefreshAttempts = defaultFronteggRefreshAttempts
+	}
 }
 
 // expandHome replaces a leading "~" or "~/..." in path with the current
@@ -257,9 +297,30 @@ func validate(cfg *Config) error {
 		return fmt.Errorf("archiveAfterDays must not be negative (got %d); use 0 or omit it to turn archiving off", cfg.ArchiveAfterDays)
 	}
 
+	if cfg.ArchiveMaxFolderMB < 0 {
+		return fmt.Errorf("archiveMaxFolderMB must not be negative (got %d); use 0 or omit it for the default of %d", cfg.ArchiveMaxFolderMB, defaultArchiveMaxFolderMB)
+	}
+
+	if cfg.ArchiveWarnGrowthMB < 0 {
+		return fmt.Errorf("archiveWarnGrowthMB must not be negative (got %d); use 0 or omit it for the default of %d", cfg.ArchiveWarnGrowthMB, defaultArchiveWarnGrowthMB)
+	}
+
 	for name, env := range cfg.Environments {
 		if name == "" || env.AwsProfile == "" {
 			return fmt.Errorf("environments[%q] needs an awsProfile", name)
+		}
+	}
+
+	if cfg.Frontegg != nil {
+		if cfg.Frontegg.Prod.BaseURL == "" || cfg.Frontegg.Prod.ClientID == "" {
+			return fmt.Errorf("frontegg.prod needs both a baseURL and a clientId")
+		}
+		stage := cfg.Frontegg.Stage
+		if (stage.BaseURL == "") != (stage.ClientID == "") {
+			return fmt.Errorf("frontegg.stage needs both a baseURL and a clientId, or neither")
+		}
+		if cfg.Frontegg.RefreshAttempts < 0 {
+			return fmt.Errorf("frontegg.refreshAttempts must not be negative (got %d)", cfg.Frontegg.RefreshAttempts)
 		}
 	}
 

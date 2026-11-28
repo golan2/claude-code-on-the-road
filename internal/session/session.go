@@ -18,6 +18,14 @@ import (
 
 const sessionConfFileName = "__session_conf.json"
 
+// UnarchivedMarkerName is the file the "unarchive" action writes into a
+// session folder it restored from _archived. Restored files keep the
+// modification times they had when archived, so without a fresh file the
+// folder would look as idle as the day it was zipped and the next startup
+// archiver would zip it straight back. LatestActivity counts this file for
+// exactly that reason.
+const UnarchivedMarkerName = "__unarchived_at.json"
+
 // archivedFolderName is the name of the top-level folder under the watchFolder
 // root that holds archived session folders. Sessions are moved there externally
 // (e.g. by PhoneClaude via Drive, at the user's explicit request) once finished.
@@ -36,7 +44,8 @@ var (
 	execRequestFilePattern   = regexp.MustCompile(`^(\d{5})_exec_request\.json$`)
 	configRequestFilePattern = regexp.MustCompile(`^(\d{5})_config_request\.json$`)
 	cancelRequestFilePattern = regexp.MustCompile(`^(\d{5})_cancel_request\.json$`)
-	activityFilePattern      = regexp.MustCompile(`^\d{5}_(request|cc_request|response|cc_response|pid|ack|check_request|check_response|exec_request|exec_response|config_request|config_response|cancel_request|cancel_response|status_request_\d{3}|status_response_\d{3}|update_request_\d{3}|update_response_\d{3})\.json$`)
+	actionRequestFilePattern = regexp.MustCompile(`^(\d{5})_action_request\.json$`)
+	activityFilePattern      = regexp.MustCompile(`^\d{5}_(request|cc_request|response|cc_response|pid|ack|check_request|check_response|exec_request|exec_response|config_request|config_response|cancel_request|cancel_response|action_request|action_response|status_request_\d{3}|status_response_\d{3}|update_request_\d{3}|update_response_\d{3})\.json$`)
 )
 
 // SessionConf holds the per-session metadata stored in __session_conf.json.
@@ -113,7 +122,7 @@ func DiscoverSessionFolders(root string) ([]string, error) {
 
 // dirHasRequestFile reports whether dir looks like a session folder at all —
 // i.e. it has ever received any kind of request file. Any request type counts
-// (Claude Code, exec or config): every request is valid on its own and gets a
+// (Claude Code, exec, config or action): every request is valid on its own and gets a
 // response, and none of them requires a prior request or a workdir to be
 // handled.
 func dirHasRequestFile(dir string) (bool, error) {
@@ -128,7 +137,8 @@ func dirHasRequestFile(dir string) (bool, error) {
 		name := e.Name()
 		if requestFilePattern.MatchString(name) || checkRequestFilePattern.MatchString(name) ||
 			execRequestFilePattern.MatchString(name) ||
-			configRequestFilePattern.MatchString(name) {
+			configRequestFilePattern.MatchString(name) ||
+			actionRequestFilePattern.MatchString(name) {
 			return true, nil
 		}
 	}
@@ -189,19 +199,19 @@ func NextPendingRequest(sessionFolderPath string) (ordinal string, requestFilePa
 }
 
 // LatestActivity returns the modification time of the most recently modified
-// activity file directly in sessionFolderPath: a NNNNN_request.json,
-// NNNNN_response.json, NNNNN_ack.json, NNNNN_exec_request.json,
-// NNNNN_exec_response.json, NNNNN_config_request.json,
-// NNNNN_config_response.json, NNNNN_status_request_MMM.json, or
-// NNNNN_status_response_MMM.json. ok is false if none of those files are
-// present.
+// activity file directly in sessionFolderPath: any numbered request, response,
+// ack or pid file (see activityFilePattern), or the UnarchivedMarkerName left
+// by a restore. The marker counts because a restored session's own files keep
+// their archived dates; without it the session would be idle again the moment
+// it came back and the startup archiver would re-archive it. ok is false if
+// none of those files are present.
 func LatestActivity(sessionFolderPath string) (latest time.Time, ok bool, err error) {
 	entries, err := os.ReadDir(sessionFolderPath)
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("read session folder %s: %w", sessionFolderPath, err)
 	}
 	for _, e := range entries {
-		if e.IsDir() || !activityFilePattern.MatchString(e.Name()) {
+		if e.IsDir() || !(activityFilePattern.MatchString(e.Name()) || e.Name() == UnarchivedMarkerName) {
 			continue
 		}
 		info, err := e.Info()
@@ -430,6 +440,51 @@ func CheckResponsePathFor(path string) string {
 		return path
 	}
 	return filepath.Join(filepath.Dir(path), m[1]+"_check_response.json")
+}
+
+// PendingActionRequest describes a single pending action-request file.
+type PendingActionRequest struct {
+	Ordinal string
+	Path    string
+}
+
+// PendingActionRequests returns all NNNNN_action_request.json files in
+// sessionFolderPath that don't yet have a matching NNNNN_action_response.json,
+// sorted by ascending ordinal.
+func PendingActionRequests(sessionFolderPath string) ([]PendingActionRequest, error) {
+	entries, err := os.ReadDir(sessionFolderPath)
+	if err != nil {
+		return nil, fmt.Errorf("read session folder %s: %w", sessionFolderPath, err)
+	}
+
+	var pending []PendingActionRequest
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		m := actionRequestFilePattern.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		path := filepath.Join(sessionFolderPath, e.Name())
+		if _, err := os.Stat(ActionResponsePathFor(path)); errors.Is(err, fs.ErrNotExist) {
+			pending = append(pending, PendingActionRequest{Ordinal: m[1], Path: path})
+		}
+	}
+	sort.Slice(pending, func(i, j int) bool { return pending[i].Ordinal < pending[j].Ordinal })
+	return pending, nil
+}
+
+// ActionResponsePathFor maps a NNNNN_action_request.json path to its
+// NNNNN_action_response.json path.
+func ActionResponsePathFor(actionRequestFilePath string) string {
+	dir := filepath.Dir(actionRequestFilePath)
+	name := filepath.Base(actionRequestFilePath)
+	m := actionRequestFilePattern.FindStringSubmatch(name)
+	if m == nil {
+		return actionRequestFilePath
+	}
+	return filepath.Join(dir, m[1]+"_action_response.json")
 }
 
 // StatusRequestCounters returns all status-request counters for the given ordinal

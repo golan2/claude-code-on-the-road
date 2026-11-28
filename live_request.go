@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/golan2/claude-code-on-the-road/internal/claudecode"
+	"github.com/golan2/claude-code-on-the-road/internal/response"
 	"github.com/golan2/claude-code-on-the-road/internal/session"
 )
 
@@ -57,17 +58,22 @@ func parseUpdate(data []byte) (updateRequestPayload, string) {
 // writeUpdateResponse writes an update response, but only if none exists yet.
 // Two writers can answer the same update (the running request's watcher and the
 // poll loop), so the file is created exclusively and a second writer is a no-op.
+// It is marshaled through response.Marshal, which adds the too-large folder
+// warning, only after the create succeeds: a writer that loses the race must
+// not record a warning in the marker that PC then never sees.
 func writeUpdateResponse(path string, resp updateResponse) error {
-	data, err := json.MarshalIndent(resp, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal update response: %w", err)
-	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("create update response %s: %w", path, err)
+	}
+	data, err := response.Marshal(path, resp)
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("update response %s: %w", path, err)
 	}
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		_ = f.Close()

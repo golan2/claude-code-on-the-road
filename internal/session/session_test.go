@@ -4,9 +4,56 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/golan2/claude-code-on-the-road/internal/instructions"
 )
+
+func TestLatestActivity(t *testing.T) {
+	// Shared fixture: an old answered request, as a restored session's files
+	// look, plus the marker the restore wrote much later.
+	old := time.Now().Add(-40 * 24 * time.Hour).Truncate(time.Second)
+	restored := time.Now().Add(-time.Hour).Truncate(time.Second)
+	writeAt := func(t *testing.T, path string, mtime time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restoredFolder := t.TempDir()
+	writeAt(t, filepath.Join(restoredFolder, "00001_cc_request.json"), old)
+	writeAt(t, filepath.Join(restoredFolder, "00001_cc_response.json"), old)
+	writeAt(t, filepath.Join(restoredFolder, UnarchivedMarkerName), restored)
+
+	t.Run("when_unarchived_marker_is_newest_then_it_is_the_latest_activity", func(t *testing.T) {
+		latest, ok, err := LatestActivity(restoredFolder)
+		if err != nil || !ok || !latest.Equal(restored) {
+			t.Fatalf("latest = %v, ok = %v, error = %v; want %v", latest, ok, err, restored)
+		}
+	})
+
+	t.Run("when_only_the_unarchived_marker_then_it_counts_as_activity", func(t *testing.T) {
+		folder := t.TempDir()
+		writeAt(t, filepath.Join(folder, UnarchivedMarkerName), restored)
+		latest, ok, err := LatestActivity(folder)
+		if err != nil || !ok || !latest.Equal(restored) {
+			t.Fatalf("latest = %v, ok = %v, error = %v; want %v", latest, ok, err, restored)
+		}
+	})
+
+	t.Run("when_an_unrelated_file_is_newer_then_it_is_ignored", func(t *testing.T) {
+		folder := t.TempDir()
+		writeAt(t, filepath.Join(folder, "00001_cc_request.json"), old)
+		writeAt(t, filepath.Join(folder, "notes.txt"), restored)
+		latest, ok, err := LatestActivity(folder)
+		if err != nil || !ok || !latest.Equal(old) {
+			t.Fatalf("latest = %v, ok = %v, error = %v; want %v", latest, ok, err, old)
+		}
+	})
+}
 
 func TestSession_CheckRequests(t *testing.T) {
 	const requestName = "00001_check_request.json"
@@ -128,6 +175,13 @@ func TestDiscoverSessionFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	legacyFolder := filepath.Join(root, "legacy-frontegg")
+	if err := os.Mkdir(legacyFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyFolder, "00001_frontegg_request.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	mkSession("real")
 	mkSession(archivedFolderName)
 	mkSession(instructions.FolderName)
@@ -141,6 +195,17 @@ func TestDiscoverSessionFolders(t *testing.T) {
 	t.Run("when_folder_is_a_direct_child_with_requests_then_it_is_a_session", func(t *testing.T) {
 		if len(got) != 1 || filepath.Base(got[0]) != "real" {
 			t.Errorf("got %v; want only the direct child \"real\"", got)
+		}
+	})
+
+	t.Run("when_only_legacy_frontegg_request_then_folder_is_not_a_session", func(t *testing.T) {
+		for _, folder := range got {
+			if folder == legacyFolder {
+				t.Fatal("legacy Frontegg request made a session")
+			}
+		}
+		if _, ok, err := LatestActivity(legacyFolder); err != nil || ok {
+			t.Fatalf("legacy request activity = %v, error = %v", ok, err)
 		}
 	})
 

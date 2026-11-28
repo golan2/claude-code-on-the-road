@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 
@@ -139,10 +140,51 @@ func BuildConfig(cfg *config.Config, key string) *ConfigResponse {
 	return &ConfigResponse{Key: key, Error: fmt.Sprintf("unknown config key %q", key)}
 }
 
-func Write(path string, v any) error {
+// FolderWarning, when set, is asked for a warning about the session folder
+// every response is written into (main wires it to archiver.FolderWarning, so
+// PC learns its folder is too large to archive from any answer it reads). It
+// returns "" when there is nothing to say. Nil turns warnings off, which keeps
+// this package free of the archiver and tests free of folder walks.
+var FolderWarning func(folder string) string
+
+// Marshal encodes v as the indented JSON GoApp writes to path. When
+// FolderWarning has a warning for path's folder, it is added as a top-level
+// "warning" key, so every response type carries it without a field of its
+// own. A v that does not encode to a JSON object is returned unchanged, and
+// FolderWarning is not asked, so a warning is never used up on a response
+// that cannot show it.
+func Marshal(path string, v any) ([]byte, error) {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return fmt.Errorf("marshal response: %w", err)
+		return nil, fmt.Errorf("marshal response: %w", err)
+	}
+	if FolderWarning == nil {
+		return data, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+		return data, nil
+	}
+	warning := FolderWarning(filepath.Dir(path))
+	if warning == "" {
+		return data, nil
+	}
+	if obj["warning"], err = json.Marshal(warning); err != nil {
+		return nil, fmt.Errorf("marshal response warning: %w", err)
+	}
+	out, err := json.MarshalIndent(obj, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal response: %w", err)
+	}
+	return out, nil
+}
+
+// Write writes v to path as a response, through Marshal, so it carries the
+// folder warning when one is due.
+func Write(path string, v any) error {
+	data, err := Marshal(path, v)
+	if err != nil {
+		return err
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return fmt.Errorf("write response to %q: %w", path, err)
