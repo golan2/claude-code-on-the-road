@@ -153,6 +153,7 @@ func main() {
 		warnFronteggFilePermissions(accessPath, refreshPath)
 	}
 	acts := newActionRunner(newActionRegistry(cfg, fronteggMgr, guard), guard)
+	sqlr := newSQLRunner(cfg)
 
 	printRecentSessions(cfg.WatchFolder)
 
@@ -189,7 +190,7 @@ func main() {
 		if err := startup.Write(time.Now()); err != nil {
 			log.Printf("ERROR: %v", err)
 		}
-		pollOnce(cfg, inFlight, inFlightExecs, inFlightConfigs, inFlightCancels, acts, sem)
+		pollOnce(cfg, inFlight, inFlightExecs, inFlightConfigs, inFlightCancels, acts, sqlr, sem)
 	}
 }
 
@@ -283,7 +284,7 @@ func printRecentSessions(watchFolder string) {
 	}
 }
 
-func pollOnce(cfg *config.Config, inFlight *inFlightSessions, inFlightExecs, inFlightConfigs, inFlightCancels *inFlightKeyed, acts *actionRunner, sem chan struct{}) {
+func pollOnce(cfg *config.Config, inFlight *inFlightSessions, inFlightExecs, inFlightConfigs, inFlightCancels *inFlightKeyed, acts *actionRunner, sqlr *sqlRunner, sem chan struct{}) {
 	folders, err := session.DiscoverSessionFolders(cfg.WatchFolder)
 	if err != nil {
 		log.Printf("ERROR: %v", err)
@@ -374,6 +375,10 @@ func pollOnce(cfg *config.Config, inFlight *inFlightSessions, inFlightExecs, inF
 				processExecRequest(cfg, folder, ordinal, path)
 			}(folder, execReq.Ordinal, execReq.Path)
 		}
+
+		// Sql requests bypass the per-session lock like exec requests, but are
+		// additionally capped by the runner's own slot count rather than sem.
+		sqlr.pollSQL(cfg, folder)
 
 		configRequests, err := session.PendingConfigRequests(folder)
 		if err != nil {
@@ -738,11 +743,17 @@ func cancelClaudeCode(folder, ordinal string) cancelResponse {
 		return cancelResponse{Status: "error", Message: "actions cannot be cancelled"}
 	}
 	// Ordinals are unique across request types, so the ordinal identifies
-	// either a Claude Code request or an exec request.
+	// either a Claude Code request, an exec request, or a sql request.
 	responsePath := session.CCResponsePathFor(folder, ordinal)
 	execRequestPath := filepath.Join(folder, ordinal+"_exec_request.json")
 	if _, err := os.Stat(execRequestPath); err == nil {
 		responsePath = session.ExecResponsePathFor(execRequestPath)
+	}
+	sqlRequestPath := filepath.Join(folder, ordinal+"_sql_request.json")
+	isSQL := false
+	if _, err := os.Stat(sqlRequestPath); err == nil {
+		responsePath = session.SQLResponsePathFor(sqlRequestPath)
+		isSQL = true
 	}
 	if _, err := os.Stat(responsePath); err == nil {
 		return cancelResponse{Status: "error", Message: "request already finished"}
@@ -750,6 +761,13 @@ func cancelClaudeCode(folder, ordinal string) cancelResponse {
 
 	data, err := os.ReadFile(session.PidPathFor(folder, ordinal))
 	if errors.Is(err, fs.ErrNotExist) {
+		// A sql request without a pid file never launched its script — it is
+		// still waiting for a slot — and processSQLRequest's pre-start and
+		// on-launch cancel checks guarantee it now answers "cancelled"
+		// without running anything.
+		if isSQL {
+			return cancelResponse{Status: "success", Message: "sql request had not started; it will not run"}
+		}
 		return cancelResponse{Status: "error", Message: "PID file not found"}
 	}
 	if err != nil {

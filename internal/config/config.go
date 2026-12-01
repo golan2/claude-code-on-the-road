@@ -21,6 +21,16 @@ const (
 	defaultFronteggRefreshAttempts   = 5
 	defaultArchiveMaxFolderMB        = 100
 	defaultArchiveWarnGrowthMB       = 100
+
+	defaultSQLProdAwsProfile = "prd-dev"
+	defaultSQLStgAwsProfile  = "imu-stage"
+	defaultSQLService        = "model-analysis-service"
+	defaultSQLTimeoutMinutes = 3
+	defaultSQLMaxBytes       = 50000
+	defaultSQLMaxBytesLimit  = 1000000
+	defaultSQLMaxConcurrent  = 100
+	defaultSQLJqPath         = "jq"
+	defaultSQLPath           = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 )
 
 // Model is one entry of the models config list: a model PC may choose with the
@@ -98,6 +108,11 @@ type SimpleRepository struct {
 //     Defaults to imugit.imubit.com.
 //   - SkillsCopyIntervalSeconds: how often, in seconds, GoApp re-scans SkillPaths for changed or
 //     deleted skill files and re-copies/cleans up accordingly. Defaults to 300 (5 minutes).
+//   - SQL: the optional "sql" section, holding everything a sql-request needs to run SQL on the
+//     PROD or STG Postgres through the imu_*_psql.sh scripts. Nil means the feature is off and
+//     sql requests are answered with "sql is not configured"; when the section is present, both
+//     script paths must point at existing executable files and prodAwsProfile must never be "ip",
+//     which is the write-capable prod role. See SQLConfig for the per-key defaults.
 type Config struct {
 	WatchFolder               string             `json:"watchFolder"`
 	PollIntervalSeconds       int                `json:"pollIntervalSeconds"`
@@ -122,6 +137,9 @@ type Config struct {
 	// Frontegg holds the OAuth realms for Frontegg actions. Absent means
 	// Frontegg actions are answered with a "not configured" error.
 	Frontegg *FronteggConfig `json:"frontegg"`
+	// SQL holds the "sql" section. Nil means sql requests are answered with
+	// a "sql is not configured" error.
+	SQL *SQLConfig `json:"sql"`
 	// Warnings are notices produced by Load, such as a deprecated key. They are
 	// not config.json keys, so they are excluded from config-requests.
 	Warnings []string `json:"-"`
@@ -153,6 +171,40 @@ type Environment struct {
 	AwsProfile  string `json:"awsProfile"`
 	KubeContext string `json:"kubeContext,omitempty"`
 	Frontegg    bool   `json:"frontegg,omitempty"`
+}
+
+// SQLConfig is the optional "sql" section of config.json: how GoApp runs a
+// sql-request against the PROD or STG Postgres. Each environment is reached
+// through its own wrapper script (ProdScript runs against PROD, StgScript
+// against STG) which GoApp invokes with the matching AWS profile. The value
+// "ip" is rejected for ProdAwsProfile: it is the write-capable prod role and
+// must never be used for sql requests. The Default* fields apply to every
+// request that doesn't override them; MaxBytesLimit caps the maxBytes a
+// request may ask for; MaxConcurrent bounds how many sql requests run at
+// once. Services holds per-service overrides (see SQLService), keyed by
+// service name, and may be nil when no service needs one.
+type SQLConfig struct {
+	ProdScript            string                `json:"prodScript"`
+	StgScript             string                `json:"stgScript"`
+	ProdAwsProfile        string                `json:"prodAwsProfile"`
+	StgAwsProfile         string                `json:"stgAwsProfile"`
+	DefaultService        string                `json:"defaultService"`
+	DefaultTimeoutMinutes int                   `json:"defaultTimeoutMinutes"`
+	DefaultMaxBytes       int                   `json:"defaultMaxBytes"`
+	MaxBytesLimit         int                   `json:"maxBytesLimit"`
+	MaxConcurrent         int                   `json:"maxConcurrent"`
+	JqPath                string                `json:"jqPath"`
+	Path                  string                `json:"path"`
+	Services              map[string]SQLService `json:"services"`
+}
+
+// SQLService is one entry of the sql.services map: the overrides a single
+// service needs on top of the section defaults. The STG database name is
+// <env>_<StgDbSuffix>; without an override the suffix is the service name with
+// "-" replaced by "_", so StgDbSuffix is only needed when the STG database does
+// not follow that naming.
+type SQLService struct {
+	StgDbSuffix string `json:"stgDbSuffix"`
 }
 
 // legacyFile is what Load decodes the config file into: Config, plus the
@@ -243,6 +295,42 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Frontegg != nil && cfg.Frontegg.RefreshAttempts == 0 {
 		cfg.Frontegg.RefreshAttempts = defaultFronteggRefreshAttempts
+	}
+	if cfg.SQL != nil {
+		applySQLDefaults(cfg.SQL)
+	}
+}
+
+// applySQLDefaults fills every unset field of the "sql" section with its
+// default. A field already set in the config file keeps its value; only
+// zero values are replaced, matching how the top-level defaults work.
+func applySQLDefaults(sql *SQLConfig) {
+	if sql.ProdAwsProfile == "" {
+		sql.ProdAwsProfile = defaultSQLProdAwsProfile
+	}
+	if sql.StgAwsProfile == "" {
+		sql.StgAwsProfile = defaultSQLStgAwsProfile
+	}
+	if sql.DefaultService == "" {
+		sql.DefaultService = defaultSQLService
+	}
+	if sql.DefaultTimeoutMinutes == 0 {
+		sql.DefaultTimeoutMinutes = defaultSQLTimeoutMinutes
+	}
+	if sql.DefaultMaxBytes == 0 {
+		sql.DefaultMaxBytes = defaultSQLMaxBytes
+	}
+	if sql.MaxBytesLimit == 0 {
+		sql.MaxBytesLimit = defaultSQLMaxBytesLimit
+	}
+	if sql.MaxConcurrent == 0 {
+		sql.MaxConcurrent = defaultSQLMaxConcurrent
+	}
+	if sql.JqPath == "" {
+		sql.JqPath = defaultSQLJqPath
+	}
+	if sql.Path == "" {
+		sql.Path = defaultSQLPath
 	}
 }
 
@@ -346,5 +434,57 @@ func validate(cfg *Config) error {
 		return fmt.Errorf("claudePath %q is not an executable file", cfg.ClaudePath)
 	}
 
+	if cfg.SQL != nil {
+		if err := validateSQL(cfg.SQL); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// validateSQL checks the "sql" section: both script paths must point at
+// existing executable regular files, and the prod AWS profile must never be
+// "ip", the write-capable prod role. Numeric limits must be non-negative and
+// maxBytesLimit must leave room for the default.
+func validateSQL(sql *SQLConfig) error {
+	if err := checkExecutableFile("sql.prodScript", sql.ProdScript); err != nil {
+		return err
+	}
+	if err := checkExecutableFile("sql.stgScript", sql.StgScript); err != nil {
+		return err
+	}
+	if sql.ProdAwsProfile == "ip" {
+		return fmt.Errorf(`sql.prodAwsProfile "ip" is the write-capable prod role and is not allowed for sql requests; use a read-only profile such as %q`, defaultSQLProdAwsProfile)
+	}
+	if sql.DefaultTimeoutMinutes < 0 {
+		return fmt.Errorf("sql.defaultTimeoutMinutes must not be negative (got %d)", sql.DefaultTimeoutMinutes)
+	}
+	if sql.DefaultMaxBytes < 0 {
+		return fmt.Errorf("sql.defaultMaxBytes must not be negative (got %d)", sql.DefaultMaxBytes)
+	}
+	if sql.MaxBytesLimit < sql.DefaultMaxBytes {
+		return fmt.Errorf("sql.maxBytesLimit (%d) must not be less than sql.defaultMaxBytes (%d)", sql.MaxBytesLimit, sql.DefaultMaxBytes)
+	}
+	if sql.MaxConcurrent < 0 {
+		return fmt.Errorf("sql.maxConcurrent must not be negative (got %d)", sql.MaxConcurrent)
+	}
+	return nil
+}
+
+// checkExecutableFile verifies that the path configured under key exists and
+// is an executable regular file, reporting failures under the config key's
+// name. The same check as claudePath's, factored out for the sql scripts.
+func checkExecutableFile(key, path string) error {
+	if path == "" {
+		return fmt.Errorf("%s is required", key)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("%s %q does not exist: %w", key, path, err)
+	}
+	if info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s %q is not an executable file", key, path)
+	}
 	return nil
 }

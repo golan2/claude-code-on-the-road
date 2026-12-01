@@ -137,6 +137,111 @@ func TestConfig_ArchiveWarnGrowthMB(t *testing.T) {
 	})
 }
 
+func TestConfig_LoadSQL(t *testing.T) {
+	// Shared fixture: the two executable fake wrapper scripts a valid "sql"
+	// section points at. sqlSection merges overrides into a minimal valid
+	// section so each case only states what it changes.
+	scriptDir := t.TempDir()
+	writeScript := func(t *testing.T, name string, perm os.FileMode) string {
+		t.Helper()
+		path := filepath.Join(scriptDir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), perm); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	prodScript := writeScript(t, "imu_prod_psql.sh", 0o755)
+	stgScript := writeScript(t, "imu_stg_psql.sh", 0o755)
+	sqlSection := func(overrides map[string]any) map[string]any {
+		section := map[string]any{"prodScript": prodScript, "stgScript": stgScript}
+		for k, v := range overrides {
+			section[k] = v
+		}
+		return section
+	}
+
+	t.Run("when_sql_section_absent_then_sql_is_nil", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.SQL != nil {
+			t.Fatalf("SQL = %+v, want nil", cfg.SQL)
+		}
+	})
+
+	t.Run("when_sql_section_has_only_scripts_then_defaults_applied", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, map[string]any{"sql": sqlSection(nil)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql := cfg.SQL
+		if sql == nil {
+			t.Fatal("SQL is nil")
+		}
+		if sql.ProdAwsProfile != "prd-dev" || sql.StgAwsProfile != "imu-stage" {
+			t.Errorf("aws profiles = %q/%q, want prd-dev/imu-stage", sql.ProdAwsProfile, sql.StgAwsProfile)
+		}
+		if sql.DefaultService != "model-analysis-service" {
+			t.Errorf("DefaultService = %q", sql.DefaultService)
+		}
+		if sql.DefaultTimeoutMinutes != 3 {
+			t.Errorf("DefaultTimeoutMinutes = %d", sql.DefaultTimeoutMinutes)
+		}
+		if sql.DefaultMaxBytes != 50000 {
+			t.Errorf("DefaultMaxBytes = %d", sql.DefaultMaxBytes)
+		}
+		if sql.MaxBytesLimit != 1000000 {
+			t.Errorf("MaxBytesLimit = %d", sql.MaxBytesLimit)
+		}
+		if sql.MaxConcurrent != 100 {
+			t.Errorf("MaxConcurrent = %d", sql.MaxConcurrent)
+		}
+		if sql.JqPath != "jq" {
+			t.Errorf("JqPath = %q", sql.JqPath)
+		}
+		if sql.Path != "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" {
+			t.Errorf("Path = %q", sql.Path)
+		}
+	})
+
+	t.Run("when_prodAwsProfile_is_ip_then_load_fails", func(t *testing.T) {
+		_, err := Load(writeConfig(t, map[string]any{"sql": sqlSection(map[string]any{"prodAwsProfile": "ip"})}))
+		if err == nil || !strings.Contains(err.Error(), "prodAwsProfile") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("when_prodScript_missing_then_load_fails", func(t *testing.T) {
+		_, err := Load(writeConfig(t, map[string]any{"sql": map[string]any{"stgScript": stgScript}}))
+		if err == nil || !strings.Contains(err.Error(), "sql.prodScript") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("when_stgScript_not_executable_then_load_fails", func(t *testing.T) {
+		nonExec := writeScript(t, "imu_stg_psql_noexec.sh", 0o644)
+		_, err := Load(writeConfig(t, map[string]any{"sql": sqlSection(map[string]any{"stgScript": nonExec})}))
+		if err == nil || !strings.Contains(err.Error(), "sql.stgScript") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("when_maxConcurrent_negative_then_load_fails", func(t *testing.T) {
+		_, err := Load(writeConfig(t, map[string]any{"sql": sqlSection(map[string]any{"maxConcurrent": -1})}))
+		if err == nil || !strings.Contains(err.Error(), "sql.maxConcurrent") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("when_maxBytesLimit_below_defaultMaxBytes_then_load_fails", func(t *testing.T) {
+		_, err := Load(writeConfig(t, map[string]any{"sql": sqlSection(map[string]any{"maxBytesLimit": 10})}))
+		if err == nil || !strings.Contains(err.Error(), "sql.maxBytesLimit") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+}
+
 func TestLoadTimeout(t *testing.T) {
 	t.Run("when_only_timeoutMinutes_then_falls_back_and_warns", func(t *testing.T) {
 		cfg, err := Load(writeConfig(t, map[string]any{"timeoutMinutes": 7}))

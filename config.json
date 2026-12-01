@@ -13,6 +13,16 @@
   "claudePath": "/opt/homebrew/bin/claude",
   "archiveAfterDays": 7,
   "vpnCheckHost": "imugit.imubit.com",
+  "sql": {
+    "prodScript": "/Users/izikgolan/git/platform/imu-claude/plugins/imu-platform-skills/skills/imu-prod-rds-connect/scripts/imu_prod_psql.sh",
+    "stgScript": "/Users/izikgolan/git/platform/imu-claude/plugins/imu-platform-skills/skills/imu-stg-rds-connect/scripts/imu_stg_psql.sh",
+    "prodAwsProfile": "prd-dev",
+    "stgAwsProfile": "imu-stage",
+    "defaultService": "model-analysis-service",
+    "defaultTimeoutMinutes": 3,
+    "defaultMaxBytes": 50000,
+    "maxConcurrent": 100
+  },
   "frontegg": {
     "prod":  { "baseURL": "https://app-xiz1qvwhm6js.frontegg.com", "clientId": "cc7c89be-77fd-491e-a328-5548c3fe8c42" },
     "stage": { "baseURL": "https://verify.stage.imubit.com",       "clientId": "1eb7b186-83a7-427b-bfd2-0e5ad0957f01" },

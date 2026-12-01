@@ -45,7 +45,8 @@ var (
 	configRequestFilePattern = regexp.MustCompile(`^(\d{5})_config_request\.json$`)
 	cancelRequestFilePattern = regexp.MustCompile(`^(\d{5})_cancel_request\.json$`)
 	actionRequestFilePattern = regexp.MustCompile(`^(\d{5})_action_request\.json$`)
-	activityFilePattern      = regexp.MustCompile(`^\d{5}_(request|cc_request|response|cc_response|pid|ack|check_request|check_response|exec_request|exec_response|config_request|config_response|cancel_request|cancel_response|action_request|action_response|status_request_\d{3}|status_response_\d{3}|update_request_\d{3}|update_response_\d{3})\.json$`)
+	sqlRequestFilePattern    = regexp.MustCompile(`^(\d{5})_sql_request\.json$`)
+	activityFilePattern      = regexp.MustCompile(`^\d{5}_(request|cc_request|response|cc_response|pid|ack|check_request|check_response|exec_request|exec_response|config_request|config_response|cancel_request|cancel_response|action_request|action_response|sql_request|sql_response|status_request_\d{3}|status_response_\d{3}|update_request_\d{3}|update_response_\d{3})\.json$`)
 )
 
 // SessionConf holds the per-session metadata stored in __session_conf.json.
@@ -138,7 +139,8 @@ func dirHasRequestFile(dir string) (bool, error) {
 		if requestFilePattern.MatchString(name) || checkRequestFilePattern.MatchString(name) ||
 			execRequestFilePattern.MatchString(name) ||
 			configRequestFilePattern.MatchString(name) ||
-			actionRequestFilePattern.MatchString(name) {
+			actionRequestFilePattern.MatchString(name) ||
+			sqlRequestFilePattern.MatchString(name) {
 			return true, nil
 		}
 	}
@@ -440,6 +442,54 @@ func CheckResponsePathFor(path string) string {
 		return path
 	}
 	return filepath.Join(filepath.Dir(path), m[1]+"_check_response.json")
+}
+
+// PendingSQLRequest describes a single pending sql-request file.
+type PendingSQLRequest struct {
+	Ordinal string
+	Path    string
+}
+
+// PendingSQLRequests returns all NNNNN_sql_request.json files in
+// sessionFolderPath that don't yet have a matching NNNNN_sql_response.json,
+// sorted by ascending ordinal.
+func PendingSQLRequests(sessionFolderPath string) ([]PendingSQLRequest, error) {
+	entries, err := os.ReadDir(sessionFolderPath)
+	if err != nil {
+		return nil, fmt.Errorf("read session folder %s: %w", sessionFolderPath, err)
+	}
+
+	var ordinals []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if m := sqlRequestFilePattern.FindStringSubmatch(e.Name()); m != nil {
+			ordinals = append(ordinals, m[1])
+		}
+	}
+	sort.Strings(ordinals)
+
+	var pending []PendingSQLRequest
+	for _, ord := range ordinals {
+		reqPath := filepath.Join(sessionFolderPath, ord+"_sql_request.json")
+		if _, err := os.Stat(SQLResponsePathFor(reqPath)); errors.Is(err, fs.ErrNotExist) {
+			pending = append(pending, PendingSQLRequest{Ordinal: ord, Path: reqPath})
+		}
+	}
+	return pending, nil
+}
+
+// SQLResponsePathFor maps a NNNNN_sql_request.json path to its
+// NNNNN_sql_response.json path.
+func SQLResponsePathFor(sqlRequestFilePath string) string {
+	dir := filepath.Dir(sqlRequestFilePath)
+	name := filepath.Base(sqlRequestFilePath)
+	m := sqlRequestFilePattern.FindStringSubmatch(name)
+	if m == nil {
+		return sqlRequestFilePath
+	}
+	return filepath.Join(dir, m[1]+"_sql_response.json")
 }
 
 // PendingActionRequest describes a single pending action-request file.

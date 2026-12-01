@@ -3,8 +3,8 @@
 **Session folder.** One ongoing Claude Code conversation. Create it directly under the root folder. GoApp scans only the root's direct children, so a folder created deeper is never picked up. Give it a meaningful name.
 
 **Files in a session folder**
-- You write: `NNNNN_cc_request.json`, `NNNNN_exec_request.json`, `NNNNN_config_request.json`, `NNNNN_cancel_request.json`, `NNNNN_status_request_MMM.json`, `NNNNN_update_request_MMM.json`, `NNNNN_action_request.json`, `NNNNN_check_request.json`.
-- GoApp writes: `NNNNN_cc_response.json`, `NNNNN_exec_response.json`, `NNNNN_config_response.json`, `NNNNN_cancel_response.json`, `NNNNN_status_response_MMM.json`, `NNNNN_update_response_MMM.json`, `NNNNN_action_response.json`, `NNNNN_check_response.json`, `NNNNN_pid.json`.
+- You write: `NNNNN_cc_request.json`, `NNNNN_exec_request.json`, `NNNNN_config_request.json`, `NNNNN_sql_request.json`, `NNNNN_cancel_request.json`, `NNNNN_status_request_MMM.json`, `NNNNN_update_request_MMM.json`, `NNNNN_action_request.json`, `NNNNN_check_request.json`.
+- GoApp writes: `NNNNN_cc_response.json`, `NNNNN_exec_response.json`, `NNNNN_config_response.json`, `NNNNN_sql_response.json`, `NNNNN_cancel_response.json`, `NNNNN_status_response_MMM.json`, `NNNNN_update_response_MMM.json`, `NNNNN_action_response.json`, `NNNNN_check_response.json`, `NNNNN_pid.json`.
 - `__session_conf.json` is GoApp's own state. So are `__too_large.json` and `__unarchived_at.json` (see `archive.md`).
 - Any response may carry a `warning` field: the session folder is too large to archive (see `archive.md`).
 - `NNNNN_frontegg_request.json` is removed: use the Frontegg actions (see `frontegg.md`).

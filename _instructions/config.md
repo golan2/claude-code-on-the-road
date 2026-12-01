@@ -14,6 +14,7 @@ To read a setting, write `NNNNN_config_request.json`.
 - `defaultTimeout`: the default limit in minutes.
 - `skillsCopyDir`: where skills are copied (see `skills.md`).
 - `actions`: the actions GoApp offers, with their args and defaults (see `actions.md`). GoApp builds it from its own list; it is not in `config.json`.
+- `sql`: the SQL request settings: `prodScript`, `stgScript`, `prodAwsProfile` (default `prd-dev`), `stgAwsProfile` (default `imu-stage`), `defaultService`, `defaultTimeoutMinutes` (default 3), `defaultMaxBytes` (default 50000), `maxBytesLimit` (default 1000000), `maxConcurrent` (default 100), `jqPath`, `path`, `services` (per-service `stgDbSuffix`). See `sql-tool.md`.
 - `archiveAfterDays`: days of inactivity before automatic archiving (see `archive.md`).
 - `archiveMaxFolderMB`: a session folder bigger than this is never archived (see `archive.md`).
 - `archiveWarnGrowthMB`: how much a too-large folder must grow before GoApp warns again (see `archive.md`).
