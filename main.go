@@ -509,25 +509,30 @@ func effectiveTimeout(defaultMinutes int, requested *float64) (time.Duration, er
 	return timeout, nil
 }
 
-// resolveModel maps a model's short name to the full id from cfg.Models. An
-// empty name means "no model chosen" and resolves to "", so claude uses its
-// own default. A name that isn't configured is an error that lists the
-// allowed names, so a typo never reaches claude.
-func resolveModel(cfg *config.Config, name string) (string, error) {
-	if name == "" {
-		return "", nil
-	}
-	if len(cfg.Models) == 0 {
-		return "", fmt.Errorf("model %q was requested but no models are configured in config.json", name)
-	}
-	names := make([]string, 0, len(cfg.Models))
-	for _, m := range cfg.Models {
-		if m.Name == name {
-			return m.ID, nil
+// resolveModel returns the model id claude runs with. The request's model
+// wins, then the model stored for the session, then models.defaultModel, so a
+// Claude Code request always passes --model. A requested or stored name that
+// isn't in models.possibleModels is an error that lists the allowed names, so
+// a typo, or a session whose model was removed from the config, never reaches
+// claude.
+func resolveModel(models config.ModelsConfig, requested, stored string) (string, error) {
+	allowed := strings.Join(models.Names(), ", ")
+	switch {
+	case requested != "":
+		if id, ok := models.Find(requested); ok {
+			return id, nil
 		}
-		names = append(names, m.Name)
+		return "", fmt.Errorf("unknown model %q; allowed: %s", requested, allowed)
+	case stored != "":
+		if id, ok := models.Find(stored); ok {
+			return id, nil
+		}
+		return "", fmt.Errorf("this session's stored model %q is no longer configured; send \"model\" with one of: %s", stored, allowed)
 	}
-	return "", fmt.Errorf("unknown model %q; allowed: %s", name, strings.Join(names, ", "))
+	if id, ok := models.Find(models.DefaultModel); ok {
+		return id, nil
+	}
+	return "", fmt.Errorf("models.defaultModel %q is not configured; allowed: %s", models.DefaultModel, allowed)
 }
 
 func processRequest(cfg *config.Config, folder, ordinal, requestFilePath string) {
@@ -585,12 +590,18 @@ func processRequest(cfg *config.Config, folder, ordinal, requestFilePath string)
 	}
 	// The model is sticky for the session, like permissionMode: a request's
 	// model replaces the stored one. The stored value is the short name, so a
-	// version change in config.json takes effect on the next request.
-	modelName := payload.Model
-	if modelName == "" && !isNewSession {
-		modelName = conf.Model
+	// version change in config.json takes effect on the next request. The
+	// default is never stored: a session that never chose a model follows
+	// models.defaultModel, including later changes to it.
+	storedModel := ""
+	if !isNewSession {
+		storedModel = conf.Model
 	}
-	modelID, err := resolveModel(cfg, modelName)
+	modelName := payload.Model
+	if modelName == "" {
+		modelName = storedModel
+	}
+	modelID, err := resolveModel(cfg.Models, payload.Model, storedModel)
 	if err != nil {
 		writeRequestError(requestFilePath, ordinal, sessionName, payload.Brief, err.Error())
 		return

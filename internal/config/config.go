@@ -44,6 +44,32 @@ type Model struct {
 	UseFor string `json:"useFor"`
 }
 
+// ModelsConfig is the "models" section of config.json: the models PC may
+// choose from and the one used when it chooses none.
+type ModelsConfig struct {
+	DefaultModel   string  `json:"defaultModel"`
+	PossibleModels []Model `json:"possibleModels"`
+}
+
+// Find returns the id of the possible model called name.
+func (m ModelsConfig) Find(name string) (id string, ok bool) {
+	for _, model := range m.PossibleModels {
+		if model.Name == name {
+			return model.ID, true
+		}
+	}
+	return "", false
+}
+
+// Names returns the possible model names in config order, for error messages.
+func (m ModelsConfig) Names() []string {
+	names := make([]string, 0, len(m.PossibleModels))
+	for _, model := range m.PossibleModels {
+		names = append(names, model.Name)
+	}
+	return names
+}
+
 // SimpleRepository is one entry of the simpleRepositories config list,
 // returned verbatim as the value of a "simpleRepositories" config-request.
 type SimpleRepository struct {
@@ -96,9 +122,11 @@ type SimpleRepository struct {
 //   - ArchiveWarnGrowthMB: how much, in MB, a flagged (__too_large.json) session folder must grow past the
 //     size PC was last warned about before the next response warns again, so a big session is not nagged
 //     on every answer. Defaults to 100 when absent or 0; a negative value fails Load.
-//   - Models: the models PC may select per session with the "model" request field, read by PC with a
-//     config-request on key "models". Absent means no model can be selected and requests use claude's
-//     own default. Names must be unique and every entry needs a name and an id.
+//   - Models: required. PossibleModels are the models PC may select per session with the "model"
+//     request field; DefaultModel names the one GoApp passes to claude --model when a Claude Code
+//     request sends no model and the session has none stored. PC reads both with a config-request on
+//     key "models". There is no default in code: a missing defaultModel, an empty possibleModels, a
+//     defaultModel that is not one of them, duplicate names or an entry without a name or id fail Load.
 //   - Environments: per environment ("stg", "prod"), the awsProfile and kubeContext. A check request
 //     runs the pre-flight checks for one of them, and PC reads them with a config-request on key
 //     "environments" to pass --profile/--context on its own aws and kubectl commands. Absent means
@@ -130,7 +158,7 @@ type Config struct {
 	ArchiveAfterDays          int                `json:"archiveAfterDays"`
 	ArchiveMaxFolderMB        int                `json:"archiveMaxFolderMB"`
 	ArchiveWarnGrowthMB       int                `json:"archiveWarnGrowthMB"`
-	Models                    []Model            `json:"models"`
+	Models                    ModelsConfig       `json:"models"`
 	VpnCheckHost              string             `json:"vpnCheckHost"`
 	// Environments maps an environment name (stg, prod) to its AWS profile and kube context.
 	Environments map[string]Environment `json:"environments"`
@@ -334,6 +362,31 @@ func applySQLDefaults(sql *SQLConfig) {
 	}
 }
 
+// validateModels checks the models section. Every Claude Code request without
+// a model runs with defaultModel, so it must name one of possibleModels.
+func validateModels(m ModelsConfig) error {
+	if len(m.PossibleModels) == 0 {
+		return fmt.Errorf("models.possibleModels is required and must not be empty")
+	}
+	seen := make(map[string]bool, len(m.PossibleModels))
+	for i, model := range m.PossibleModels {
+		if model.Name == "" || model.ID == "" {
+			return fmt.Errorf("models.possibleModels[%d] needs both a name and an id", i)
+		}
+		if seen[model.Name] {
+			return fmt.Errorf("models.possibleModels has duplicate name %q", model.Name)
+		}
+		seen[model.Name] = true
+	}
+	if m.DefaultModel == "" {
+		return fmt.Errorf("models.defaultModel is required (one of: %s)", strings.Join(m.Names(), ", "))
+	}
+	if !seen[m.DefaultModel] {
+		return fmt.Errorf("models.defaultModel %q is not in models.possibleModels (one of: %s)", m.DefaultModel, strings.Join(m.Names(), ", "))
+	}
+	return nil
+}
+
 // expandHome replaces a leading "~" or "~/..." in path with the current
 // user's home directory. Paths not starting with "~" are returned unchanged.
 // If the home directory can't be determined, path is returned as-is rather
@@ -412,15 +465,8 @@ func validate(cfg *Config) error {
 		}
 	}
 
-	seenModels := make(map[string]bool)
-	for i, m := range cfg.Models {
-		if m.Name == "" || m.ID == "" {
-			return fmt.Errorf("models[%d] needs both a name and an id", i)
-		}
-		if seenModels[m.Name] {
-			return fmt.Errorf("models has duplicate name %q", m.Name)
-		}
-		seenModels[m.Name] = true
+	if err := validateModels(cfg.Models); err != nil {
+		return err
 	}
 
 	if cfg.ClaudePath == "" {

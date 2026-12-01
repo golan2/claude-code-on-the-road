@@ -10,7 +10,7 @@ To read a setting, write `NNNNN_config_request.json`.
 - `watchFolder`: path of the root folder on the Mac.
 - `simpleRepositories`: a list of `{nickname, path}`. `path` is a full absolute `workdir`.
 - `acronyms`: a map of short form to expansion.
-- `models`: the model list (see `model-and-timeout.md`).
+- `models`: `defaultModel` (used when a Claude Code request sends no model and the session has none) and `possibleModels`, the list you may choose from (see `model-and-timeout.md`).
 - `defaultTimeout`: the default limit in minutes.
 - `skillsCopyDir`: where skills are copied (see `skills.md`).
 - `actions`: the actions GoApp offers, with their args and defaults (see `actions.md`). GoApp builds it from its own list; it is not in `config.json`.

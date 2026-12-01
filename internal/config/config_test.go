@@ -8,6 +8,13 @@ import (
 	"testing"
 )
 
+// validModels is the smallest models section that passes validation; every
+// config written by writeConfig needs one because models is required.
+var validModels = map[string]any{
+	"defaultModel":   "haiku",
+	"possibleModels": []any{map[string]any{"name": "haiku", "id": "claude-haiku-test"}},
+}
+
 // writeConfig writes a config file that passes validation, with extra keys
 // merged in, and returns its path.
 func writeConfig(t *testing.T, extra map[string]any) string {
@@ -21,6 +28,7 @@ func writeConfig(t *testing.T, extra map[string]any) string {
 		"watchFolder":   dir,
 		"skillsCopyDir": filepath.Join(dir, "skills"),
 		"claudePath":    claude,
+		"models":        validModels,
 	}
 	for k, v := range extra {
 		body[k] = v
@@ -295,6 +303,82 @@ func TestLoadTimeout(t *testing.T) {
 	t.Run("when_defaultTimeout_negative_then_load_fails", func(t *testing.T) {
 		if _, err := Load(writeConfig(t, map[string]any{"defaultTimeout": -1})); err == nil {
 			t.Error("want error for negative defaultTimeout")
+		}
+	})
+}
+
+func TestConfig_LoadModels(t *testing.T) {
+	opus := map[string]any{"name": "opus", "id": "claude-opus-test", "grade": "high", "useFor": "hard work"}
+	haiku := map[string]any{"name": "haiku", "id": "claude-haiku-test", "grade": "fast", "useFor": "quick lookups"}
+	models := func(defaultModel any, possible ...any) map[string]any {
+		section := map[string]any{"possibleModels": possible}
+		if defaultModel != nil {
+			section["defaultModel"] = defaultModel
+		}
+		return section
+	}
+	loadErr := func(t *testing.T, section any) error {
+		t.Helper()
+		_, err := Load(writeConfig(t, map[string]any{"models": section}))
+		return err
+	}
+
+	t.Run("when_models_section_is_valid_then_default_and_list_are_loaded", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, map[string]any{"models": models("haiku", opus, haiku)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Models.DefaultModel != "haiku" || len(cfg.Models.PossibleModels) != 2 {
+			t.Fatalf("models = %+v", cfg.Models)
+		}
+		if id, ok := cfg.Models.Find("opus"); !ok || id != "claude-opus-test" {
+			t.Errorf("Find(opus) = %q, %v", id, ok)
+		}
+	})
+
+	t.Run("when_models_section_is_absent_then_load_fails", func(t *testing.T) {
+		body := map[string]any{"models": nil}
+		if _, err := Load(writeConfig(t, body)); err == nil || !strings.Contains(err.Error(), "models.possibleModels is required") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("when_models_is_the_old_flat_list_then_load_fails", func(t *testing.T) {
+		if err := loadErr(t, []any{opus, haiku}); err == nil {
+			t.Fatal("want error for the old list shape")
+		}
+	})
+
+	t.Run("when_defaultModel_is_missing_then_load_fails_listing_names", func(t *testing.T) {
+		err := loadErr(t, models(nil, opus, haiku))
+		if err == nil || !strings.Contains(err.Error(), "models.defaultModel is required") || !strings.Contains(err.Error(), "opus, haiku") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("when_defaultModel_is_not_a_possible_model_then_load_fails", func(t *testing.T) {
+		err := loadErr(t, models("sonnet", opus, haiku))
+		if err == nil || !strings.Contains(err.Error(), `models.defaultModel "sonnet" is not in models.possibleModels`) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("when_possibleModels_is_empty_then_load_fails", func(t *testing.T) {
+		if err := loadErr(t, models("haiku")); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("when_possibleModels_has_duplicate_names_then_load_fails", func(t *testing.T) {
+		if err := loadErr(t, models("haiku", haiku, haiku)); err == nil || !strings.Contains(err.Error(), `duplicate name "haiku"`) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("when_an_entry_has_no_id_then_load_fails", func(t *testing.T) {
+		noID := map[string]any{"name": "opus"}
+		if err := loadErr(t, models("haiku", noID, haiku)); err == nil || !strings.Contains(err.Error(), "possibleModels[0] needs both a name and an id") {
+			t.Fatalf("err = %v", err)
 		}
 	})
 }

@@ -30,7 +30,7 @@
 ```
 - `prompt`: the text Claude Code acts on. It can be long. To change it while the request runs, send an update request: see `continuity.md`.
 - `permissionMode`: rarely needed. Once set, it stays for the session until you set another.
-- `model`, `effort`, `timeout`: see `model-and-timeout.md`.
+- `model`, `effort`, `timeout`: see `model-and-timeout.md`. Without `model`, the session keeps its stored model, or GoApp uses `defaultModel` from the `models` config key.
 - `brief`: see the relay rules in `instructions.md`.
 - To use a skill, name it in the `prompt`: see `skills.md`.
 - A file you put in a session folder becomes a real file on the Mac. To give Claude Code an attachment, name it in the prompt. Claude Code can read and write its own session folder and the workdir.

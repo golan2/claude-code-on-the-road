@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,6 +213,58 @@ func TestTimeoutTag(t *testing.T) {
 	t.Run("when_longer_and_fractional_then_fraction_kept", func(t *testing.T) {
 		if got, want := timeoutTag(90*time.Second+10*time.Minute, defaultMinutes), " [TO=11.5min]"; got != want {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+func TestModelsConfig_resolveModel(t *testing.T) {
+	models := config.ModelsConfig{
+		DefaultModel: "haiku",
+		PossibleModels: []config.Model{
+			{Name: "opus", ID: "claude-opus-test"},
+			{Name: "haiku", ID: "claude-haiku-test"},
+		},
+	}
+
+	t.Run("when_nothing_requested_or_stored_then_default_model_id", func(t *testing.T) {
+		id, err := resolveModel(models, "", "")
+		if err != nil || id != "claude-haiku-test" {
+			t.Fatalf("id = %q, err = %v", id, err)
+		}
+	})
+
+	t.Run("when_a_model_is_stored_then_it_wins_over_the_default", func(t *testing.T) {
+		id, err := resolveModel(models, "", "opus")
+		if err != nil || id != "claude-opus-test" {
+			t.Fatalf("id = %q, err = %v", id, err)
+		}
+	})
+
+	t.Run("when_a_model_is_requested_then_it_wins_over_the_stored_one", func(t *testing.T) {
+		id, err := resolveModel(models, "haiku", "opus")
+		if err != nil || id != "claude-haiku-test" {
+			t.Fatalf("id = %q, err = %v", id, err)
+		}
+	})
+
+	t.Run("when_requested_model_is_unknown_then_error_lists_allowed", func(t *testing.T) {
+		_, err := resolveModel(models, "gpt", "")
+		if err == nil || !strings.Contains(err.Error(), `unknown model "gpt"; allowed: opus, haiku`) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("when_stored_model_was_removed_from_config_then_error_lists_allowed", func(t *testing.T) {
+		_, err := resolveModel(models, "", "sonnet")
+		if err == nil || !strings.Contains(err.Error(), `stored model "sonnet" is no longer configured`) || !strings.Contains(err.Error(), "opus, haiku") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("when_stored_model_was_removed_but_a_valid_model_is_requested_then_it_runs", func(t *testing.T) {
+		id, err := resolveModel(models, "opus", "sonnet")
+		if err != nil || id != "claude-opus-test" {
+			t.Fatalf("id = %q, err = %v", id, err)
 		}
 	})
 }
