@@ -11,6 +11,7 @@
 8. Allow 2 requests to run in parallel, even of the same type (exec, Devin, cc), as long as they use different workdirs. Two requests on the same workdir stay serial. Open question: does the Devin no-parallel rule in item 7 still apply across different workdirs?
 10. Advanced: automatic Frontegg token refresh inside requests (refresh when a request with frontegg: true finds the token near expiry). Not in the first version: PC sends refresh requests itself.
 9. Limit which folders an exec request can access. An exec command can read any file the Mac user can read (for example ~/.frontegg), so output redaction alone cannot fully protect secrets. Find a practical way to restrict exec commands to approved folders or commands.
+11. Restart after a crash reruns requests whose PID file exists, without checking whether the old Claude process is still alive. The orphan and the rerun then both run with the same --resume session and can edit the same files. Fix: when a PID file exists, either kill the old process group (if it is still a claude process) and rerun, or write an error response saying the previous run was interrupted and PC should send a new request. Preferred: the error response, so nothing runs twice.
 
 ## Done
 - goapp_started.json heartbeat rewritten on every scan (internal/startupmarker, wired in main.go poll loop)
