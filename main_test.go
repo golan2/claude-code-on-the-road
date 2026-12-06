@@ -124,6 +124,32 @@ func TestTimeoutParsing(t *testing.T) {
 	})
 }
 
+func TestConfigRequest_Keyless(t *testing.T) {
+	check := func(t *testing.T, body string) {
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "00001_config_request.json")
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		processConfigRequest(&config.Config{WatchFolder: dir}, testActionRegistry(), dir, "00001", path)
+		data, err := os.ReadFile(filepath.Join(dir, "00001_config_response.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var resp response.ConfigResponse
+		if err := json.Unmarshal(data, &resp); err != nil {
+			t.Fatal(err)
+		}
+		value, ok := resp.Value.(map[string]any)
+		if !ok || resp.Key != "" || resp.Error != "" || resp.Message != "The full config can be found in goapp_config.json in the root folder, with descriptions in goapp_config_doc.json." || value["file"] != "goapp_config.json" || value["docFile"] != "goapp_config_doc.json" || value["folder"] != dir {
+			t.Fatalf("response = %+v", resp)
+		}
+	}
+	t.Run("when_key_missing_then_file_locations_and_message_returned", func(t *testing.T) { check(t, `{}`) })
+	t.Run("when_key_empty_then_file_locations_and_message_returned", func(t *testing.T) { check(t, `{"key":""}`) })
+}
+
 func TestProcessConfigRequest(t *testing.T) {
 	const (
 		limitBytes  = 1 << 10 // 1 KiB: the session folder below is well over it

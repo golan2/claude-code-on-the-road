@@ -26,6 +26,7 @@ import (
 	"github.com/golan2/claude-code-on-the-road/internal/archiver"
 	"github.com/golan2/claude-code-on-the-road/internal/claudecode"
 	"github.com/golan2/claude-code-on-the-road/internal/config"
+	"github.com/golan2/claude-code-on-the-road/internal/configpublish"
 	"github.com/golan2/claude-code-on-the-road/internal/instructions"
 	"github.com/golan2/claude-code-on-the-road/internal/response"
 	"github.com/golan2/claude-code-on-the-road/internal/session"
@@ -140,6 +141,9 @@ func main() {
 		log.Printf("ERROR: %v", err)
 	}
 	instructions.Sync(instructions.FolderName, cfg.WatchFolder, log.Printf)
+	if _, err := configpublish.Publish(cfg, cfg.WatchFolder, log.Printf); err != nil {
+		log.Printf("ERROR: %v", err)
+	}
 
 	inFlight := &inFlightSessions{processing: make(map[string]bool)}
 	inFlightExecs := &inFlightKeyed{processing: make(map[string]bool)}
@@ -994,9 +998,6 @@ func loadConfigRequest(path string) (*configRequestPayload, error) {
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, fmt.Errorf("malformed config request JSON: %w", err)
 	}
-	if payload.Key == "" {
-		return nil, fmt.Errorf("config request key is missing or empty")
-	}
 	return &payload, nil
 }
 
@@ -1031,6 +1032,11 @@ func processConfigRequest(cfg *config.Config, registry *actions.Registry, folder
 // instead, so PC can discover which actions exist and what args they take.
 // Every other key is looked up in cfg by reflection as before.
 func buildConfigResponse(cfg *config.Config, registry *actions.Registry, key string) *response.ConfigResponse {
+	if key == "" {
+		return &response.ConfigResponse{Key: "", Value: map[string]string{
+			"file": configpublish.ConfigFileName, "docFile": configpublish.DocFileName, "folder": cfg.WatchFolder,
+		}, Message: "The full config can be found in goapp_config.json in the root folder, with descriptions in goapp_config_doc.json."}
+	}
 	if key == "actions" {
 		return &response.ConfigResponse{Key: key, Value: registry.Describe()}
 	}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -125,6 +127,56 @@ type Config struct {
 	// Warnings are notices produced by Load, such as a deprecated key. They are
 	// not config.json keys, so they are excluded from config-requests.
 	Warnings []string `json:"-"`
+	Docs     []byte   `json:"-"`
+}
+
+func (c *Config) Settings() map[string]any {
+	settings := make(map[string]any)
+	v := reflect.ValueOf(c).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" && !v.Field(i).IsZero() {
+			settings[name] = v.Field(i).Interface()
+		}
+	}
+	return settings
+}
+
+func (c *Config) loadDocs(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config.doc.json: %w", err)
+	}
+	var docs map[string]string
+	if err := json.Unmarshal(data, &docs); err != nil {
+		return fmt.Errorf("parse config.doc.json: %w", err)
+	}
+	if docs == nil {
+		return fmt.Errorf("parse config.doc.json: expected a JSON object of descriptions")
+	}
+	c.Docs = data
+	var warnings []string
+	for key := range c.Settings() {
+		if _, ok := docs[key]; !ok {
+			warnings = append(warnings, fmt.Sprintf("config key %q has no description in config.doc.json", key))
+		}
+	}
+	known := make(map[string]bool)
+	t := reflect.TypeOf(*c)
+	for i := 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			known[name] = true
+		}
+	}
+	for key := range docs {
+		if !known[key] {
+			warnings = append(warnings, fmt.Sprintf("unknown config key %q in config.doc.json", key))
+		}
+	}
+	sort.Strings(warnings)
+	c.Warnings = append(c.Warnings, warnings...)
+	return nil
 }
 
 // FronteggRealm holds the OAuth settings for one Frontegg realm (prod or
@@ -188,6 +240,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("invalid config in %q: %w", path, err)
 	}
 
+	if err := cfg.loadDocs(filepath.Join(filepath.Dir(path), "config.doc.json")); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
 

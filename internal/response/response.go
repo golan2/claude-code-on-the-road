@@ -111,9 +111,10 @@ func BuildExec(result *shellexec.InvokeResult, maxOutputChars int) *ExecResponse
 // of Value or Error is set: Value on success, Error when the requested key
 // is unknown or not present in config.json.
 type ConfigResponse struct {
-	Key   string `json:"key"`
-	Value any    `json:"value,omitempty"`
-	Error string `json:"error,omitempty"`
+	Key     string `json:"key"`
+	Value   any    `json:"value,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // BuildConfig resolves a config-request's key against cfg by reflecting over
@@ -123,19 +124,17 @@ type ConfigResponse struct {
 // key doesn't match any field's JSON tag, or when the matched field was left
 // at its zero value (i.e. not present in config.json).
 func BuildConfig(cfg *config.Config, key string) *ConfigResponse {
-	v := reflect.ValueOf(cfg).Elem()
-	t := v.Type()
+	if value, ok := cfg.Settings()[key]; ok {
+		return &ConfigResponse{Key: key, Value: value}
+	}
+	t := reflect.TypeOf(*cfg)
 	for i := 0; i < t.NumField(); i++ {
 		tag := t.Field(i).Tag.Get("json")
 		name, _, _ := strings.Cut(tag, ",")
 		if name == "" || name == "-" || name != key {
 			continue
 		}
-		fv := v.Field(i)
-		if fv.IsZero() {
-			return &ConfigResponse{Key: key, Error: fmt.Sprintf("config key %q is not present in config.json", key)}
-		}
-		return &ConfigResponse{Key: key, Value: fv.Interface()}
+		return &ConfigResponse{Key: key, Error: fmt.Sprintf("config key %q is not present in config.json", key)}
 	}
 	return &ConfigResponse{Key: key, Error: fmt.Sprintf("unknown config key %q", key)}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,110 @@ func writeConfig(t *testing.T, extra map[string]any) string {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	docs, err := os.ReadFile("../../config.doc.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.doc.json"), docs, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return path
+}
+
+func TestConfig_Settings(t *testing.T) {
+	t.Run("when_zero_and_excluded_fields_then_only_settings_returned", func(t *testing.T) {
+		cfg := &Config{WatchFolder: "watch", Warnings: []string{"warning"}, Docs: []byte(`{}`), Acronyms: map[string]string{}}
+		settings := cfg.Settings()
+		if len(settings) != 2 || settings["watchFolder"] != "watch" || settings["acronyms"] == nil {
+			t.Fatalf("settings = %#v", settings)
+		}
+	})
+}
+
+// configKeys returns the JSON key of every Config field, including fields that
+// get a default and so are missing from config.json.
+func configKeys() map[string]bool {
+	keys := make(map[string]bool)
+	typ := reflect.TypeOf(Config{})
+	for i := 0; i < typ.NumField(); i++ {
+		key, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		if key != "" && key != "-" {
+			keys[key] = true
+		}
+	}
+	return keys
+}
+
+// repoDocs reads the repo's config.doc.json, the file GoApp publishes.
+func repoDocs(t *testing.T) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile("../../config.doc.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docs map[string]string
+	if err := json.Unmarshal(data, &docs); err != nil {
+		t.Fatal(err)
+	}
+	return docs
+}
+
+func TestConfig_EveryConfigKeyIsDocumented(t *testing.T) {
+	t.Run("when_repo_config_fields_checked_then_each_has_description", func(t *testing.T) {
+		docs := repoDocs(t)
+		for key := range configKeys() {
+			if strings.TrimSpace(docs[key]) == "" {
+				t.Errorf("config key %q has no description in config.doc.json", key)
+			}
+		}
+	})
+}
+
+func TestConfig_EveryDocKeyIsAConfigKey(t *testing.T) {
+	t.Run("when_repo_docs_checked_then_each_is_a_config_field", func(t *testing.T) {
+		keys := configKeys()
+		for key := range repoDocs(t) {
+			if !keys[key] {
+				t.Errorf("config.doc.json describes %q, which is not a config key", key)
+			}
+		}
+	})
+}
+
+func TestConfig_LoadDocs(t *testing.T) {
+	t.Run("when_description_missing_then_load_succeeds_with_warning", func(t *testing.T) {
+		path := writeConfig(t, nil)
+		raw := []byte("{\n  \"unknown\": \"Unused setting\"\n}\n")
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "config.doc.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := strings.Join(cfg.Warnings, "\n")
+		if !strings.Contains(warnings, `config key "watchFolder" has no description in config.doc.json`) || !strings.Contains(warnings, `unknown config key "unknown"`) || string(cfg.Docs) != string(raw) {
+			t.Fatalf("warnings = %v, raw preserved = %v", cfg.Warnings, string(cfg.Docs) == string(raw))
+		}
+	})
+	t.Run("when_docs_missing_then_load_fails", func(t *testing.T) {
+		path := writeConfig(t, nil)
+		if err := os.Remove(filepath.Join(filepath.Dir(path), "config.doc.json")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "config.doc.json") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+	t.Run("when_docs_invalid_then_load_fails", func(t *testing.T) {
+		path := writeConfig(t, nil)
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "config.doc.json"), []byte(`{`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "parse config.doc.json") {
+			t.Fatalf("error = %v", err)
+		}
+	})
 }
 
 func TestConfig_Environments(t *testing.T) {

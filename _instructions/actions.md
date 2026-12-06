@@ -31,3 +31,6 @@ There is no dry run and no approval step for any action.
 | `frontegg-status` | none | `frontegg.md` |
 | `archive` | `sessions`, `olderThanDays` or `olderThan` | `archive.md` |
 | `unarchive` | `session` | `archive.md` |
+| `copy-config` | none | Rewrites `goapp_config.json` and `goapp_config_doc.json` in the root folder now. |
+
+**copy-config.** Use after a failed publish or when Izik has changed `config.json` while GoApp runs. It republishes the loaded effective config and descriptions; it does not reload changes from disk, so new settings require a restart. It answers `ok` with a message naming both files and the number of keys, or `error` with a message. Requests older than 10 minutes are refused; send a new request.

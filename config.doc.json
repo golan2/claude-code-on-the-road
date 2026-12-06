@@ -1,0 +1,22 @@
+{
+  "watchFolder": "The Drive-synced root folder GoApp watches for session requests and writes shared files into.",
+  "pollIntervalSeconds": "How many seconds GoApp waits between scans for new requests. Defaults to 5.",
+  "defaultTimeout": "The default time limit in minutes for Claude Code and exec requests. A request can override it; the default is 10.",
+  "permissionMode": "The Claude Code permission mode used when a request does not specify one. Defaults to bypassPermissions.",
+  "maxConcurrentSessions": "The maximum number of Claude Code invocations allowed to run at once. Defaults to 10.",
+  "execOutputMaxChars": "The maximum number of characters included in an exec response before output is truncated. Defaults to 30000.",
+  "simpleRepositories": "Repository nicknames and their absolute working directory paths, so PhoneClaude can choose a repository.",
+  "acronyms": "Short names and their meanings for PhoneClaude to use when interpreting requests.",
+  "logFile": "The append-only log file GoApp writes alongside its console output. Relative paths start from GoApp's working directory; the default is goapp.log.",
+  "skillPaths": "Directories GoApp searches for skills to copy. A leading tilde refers to the user's home directory.",
+  "skillsCopyDir": "The required destination directory for copied skills, also passed to Claude Code as an additional allowed directory. GoApp creates it if needed.",
+  "skillsCopyIntervalSeconds": "How many seconds GoApp waits between updating copied skills. Defaults to 300.",
+  "claudePath": "The required path to the executable Claude Code CLI that GoApp launches for Claude Code requests.",
+  "archiveAfterDays": "The number of inactive days before a session folder is archived at startup. Zero or omission disables automatic archiving.",
+  "archiveMaxFolderMB": "The largest session folder, in megabytes, GoApp will archive. Larger folders are kept and flagged; defaults to 100.",
+  "archiveWarnGrowthMB": "How much a flagged session folder must grow, in megabytes, before GoApp warns about its size again. Defaults to 100.",
+  "models": "The models PhoneClaude may select, with a short name, pinned model ID, grade and suggested use for each.",
+  "vpnCheckHost": "The host contacted by the HTTPS VPN check to test VPN connectivity. Defaults to imugit.imubit.com.",
+  "environments": "Named environments with an AWS profile and optional Kubernetes context. The frontegg flag enables the local token expiry check for that environment.",
+  "frontegg": "OAuth settings for the production and optional stage realms, including each realm's base URL and public client ID. Refresh attempts default to 5."
+}

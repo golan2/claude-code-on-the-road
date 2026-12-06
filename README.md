@@ -87,9 +87,15 @@ A session can be **no-CC**: bootstrapped entirely by exec-requests, never invoki
 
 `NNNNN_config_request.json` looks up a single key from GoApp's own `config.json` (or the computed key `actions`, which describes the action registry: names, args, defaults, timeouts) and gets back `NNNNN_config_response.json` with either a `value` or an `error`. These are answered synchronously — no subprocess, no ack file — and, like exec-requests, aren't blocked by the Claude Code lock.
 
+At every start, GoApp overwrites `goapp_config.json` (effective settings, including defaults) and `goapp_config_doc.json` (descriptions from the required `config.doc.json` beside `config.json`) in the Drive root. A config request with no `key` or an empty key returns the file names, folder and a message. Use the `copy-config` action to republish if the files are missing or stale.
+
 ### Action requests
 
-`NNNNN_action_request.json` carries `{"action": "<kebab-case name>", "args": {...}, "brief": "..."}` and is answered with `NNNNN_action_response.json`: `{"action", "status", "message", "result", "validActions", "durationMs"}`. Actions are operations GoApp runs in-process: `frontegg-init`, `frontegg-refresh`, `frontegg-status`, `aws-login`, `archive` and `unarchive`. The registry lives in `internal/actions`: each entry has arg specs, a timeout and an optional lock group (archive and unarchive share one; a second one is refused with `archive busy`, not queued). Requests and args are decoded strictly, `brief` is required, and an unknown or missing name gets status `error` with `validActions`. Each action picks its own status words. Actions are dispatched at once in their own goroutines, outside the per-session Claude Code lock, with their own in-flight set. They get no pid file and no status, and a cancel request for an action number is refused. There is no dry run.
+`NNNNN_action_request.json` carries `{"action": "<kebab-case name>", "args": {...}, "brief": "..."}` and is answered with `NNNNN_action_response.json`: `{"action", "status", "message", "result", "validActions", "durationMs"}`. Actions are operations GoApp runs in-process: `frontegg-init`, `frontegg-refresh`, `frontegg-status`, `aws-login`, `copy-config`, `archive` and `unarchive`. The registry lives in `internal/actions`: each entry has arg specs, a timeout and an optional lock group (archive and unarchive share one; a second one is refused with `archive busy`, not queued). Requests and args are decoded strictly, `brief` is required, and an unknown or missing name gets status `error` with `validActions`. Each action picks its own status words. Actions are dispatched at once in their own goroutines, outside the per-session Claude Code lock, with their own in-flight set. They get no pid file and no status, and a cancel request for an action number is refused. There is no dry run.
+
+### Copy config action
+
+`copy-config` takes no args and rewrites `goapp_config.json` and `goapp_config_doc.json` in the root folder from the loaded config. It answers `ok` with a message, or `error`; requests older than 10 minutes are refused. Use it to retry a failed publish. It does not reload disk changes; restart GoApp to apply edits to `config.json`.
 
 ### Frontegg actions
 
