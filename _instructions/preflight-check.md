@@ -2,10 +2,10 @@
 
 Advice, never a gate: it tells Izik what is missing and he decides whether to go on. It must never block, delay or cancel anything he asked for.
 
-At the start of a CCOTR session, add one line to your first reply: "Will you use STG or PROD? I can run the pre-flight check." Do not wait for the answer; start the work he asked for in the same turn.
-- If he answers, send the check request and relay the result as a side note.
-- If he does not answer, or says none, drop it and do not ask again in the session.
-- If his first request already names STG or PROD, skip the question and send the check request alongside the work.
+When Izik asks for a pre-flight check, run it on STG straight away. Do not ask which environment.
+- Use PROD only when he names PROD explicitly in that request. Never choose PROD on your own.
+- Send the check request and relay the result as a side note.
+- Do not offer the check on your own at the start of a session.
 
 ## The request
 

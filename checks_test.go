@@ -30,7 +30,7 @@ func TestChecksFor(t *testing.T) {
 		if !strings.Contains(specs[0].Command, "https://git.example/api/v4/version") {
 			t.Errorf("vpn = %+v", specs[0])
 		}
-		if !strings.Contains(specs[1].Command, "--profile 'imu-stage'") || !strings.Contains(specs[1].Fix, "aws sso login --profile imu-stage") {
+		if !strings.Contains(specs[1].Command, "--profile 'imu-stage'") || !strings.Contains(specs[1].Fix, `action "aws-login"`) {
 			t.Errorf("aws-sso = %+v", specs[1])
 		}
 		if !strings.Contains(specs[2].Command, "--context 'ips'") {
@@ -77,7 +77,7 @@ func TestRunChecks(t *testing.T) {
 }
 
 func TestCheckRequest_Process(t *testing.T) {
-	cfg := &config.Config{Environments: map[string]config.Environment{"stg": {AwsProfile: "p", KubeContext: "c"}}}
+	cfg := &config.Config{Environments: map[string]config.Environment{"stg": {AwsProfile: "stage"}, "prod": {AwsProfile: "production"}}}
 	run := func(t *testing.T, body string) (checkResponse, string) {
 		t.Helper()
 		folder := t.TempDir()
@@ -85,7 +85,9 @@ func TestCheckRequest_Process(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		processCheckRequest(cfg, folder, "00001", path)
+		processCheckRequestWith(cfg, folder, "00001", path, func(env config.Environment, name string) []checkSpec {
+			return []checkSpec{{Name: name, Run: func() (string, bool) { return env.AwsProfile, true }}}
+		})
 		data, err := os.ReadFile(session.CheckResponsePathFor(path))
 		if err != nil {
 			t.Fatal(err)
@@ -97,14 +99,26 @@ func TestCheckRequest_Process(t *testing.T) {
 		return resp, folder
 	}
 	t.Run("when_env_unknown_then_fails_listing_known", func(t *testing.T) {
-		resp, _ := run(t, `{"env":"prod"}`)
-		if resp.Status != "fail" || len(resp.Results) != 1 || !strings.Contains(resp.Results[0].Output, "known: stg") {
+		resp, _ := run(t, `{"env":"unknown"}`)
+		if resp.Status != "fail" || len(resp.Results) != 1 || !strings.Contains(resp.Results[0].Output, "known: prod, stg") {
 			t.Fatalf("response = %+v", resp)
 		}
 	})
-	t.Run("when_env_missing_then_fails", func(t *testing.T) {
+	t.Run("when_env_missing_then_runs_stg", func(t *testing.T) {
 		resp, _ := run(t, `{}`)
-		if resp.Status != "fail" {
+		if resp.Status != "pass" || resp.Results[0].Name != "stg" || resp.Results[0].Output != "stage" {
+			t.Fatalf("response = %+v", resp)
+		}
+	})
+	t.Run("when_env_empty_then_runs_stg", func(t *testing.T) {
+		resp, _ := run(t, `{"env":""}`)
+		if resp.Status != "pass" || resp.Results[0].Name != "stg" {
+			t.Fatalf("response = %+v", resp)
+		}
+	})
+	t.Run("when_env_prod_then_runs_prod", func(t *testing.T) {
+		resp, _ := run(t, `{"env":"prod"}`)
+		if resp.Status != "pass" || resp.Results[0].Name != "prod" || resp.Results[0].Output != "production" {
 			t.Fatalf("response = %+v", resp)
 		}
 	})

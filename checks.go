@@ -59,6 +59,17 @@ func shQuote(s string) string {
 // host and skill paths come from the config. kube runs only when the
 // environment has a kubeContext, and frontegg only when it asks for it.
 func checksFor(cfg *config.Config, env config.Environment) []checkSpec {
+	name := ""
+	for _, candidate := range environmentNames(cfg) {
+		if cfg.Environments[candidate] == env {
+			name = candidate
+			break
+		}
+	}
+	return checksForEnv(cfg, env, name, newAwsDeps(cfg))
+}
+
+func checksForEnv(cfg *config.Config, env config.Environment, name string, deps *awsDeps) []checkSpec {
 	profile := shQuote(env.AwsProfile)
 	specs := []checkSpec{
 		{
@@ -69,7 +80,8 @@ func checksFor(cfg *config.Config, env config.Environment) []checkSpec {
 		{
 			Name:    "aws-sso",
 			Command: "aws sts get-caller-identity --profile " + profile + " --query Arn --output text",
-			Fix:     "Izik runs in a terminal: aws sso login --profile " + env.AwsProfile,
+			Run:     func() (string, bool) { return deps.check(name, env.AwsProfile) },
+			Fix:     fmt.Sprintf(`send an aws-login action request (action "aws-login", arg env "%s") and approve the sign-in in Chrome on the Mac`, name),
 		},
 	}
 	if env.KubeContext != "" {
@@ -166,6 +178,9 @@ func buildReport(env string, results []checkResult) string {
 	for _, r := range results {
 		if r.Status == "pass" {
 			fmt.Fprintf(&b, "\n[ok] %s", r.Name)
+			if r.Name == "aws-sso" && r.Output != "" {
+				fmt.Fprintf(&b, ": %s", r.Output)
+			}
 			continue
 		}
 		detail, _, _ := strings.Cut(strings.TrimSpace(r.Output), "\n")
@@ -186,7 +201,15 @@ func buildReport(env string, results []checkResult) string {
 	return b.String()
 }
 
+const defaultCheckEnv = "stg"
+
 func processCheckRequest(cfg *config.Config, folder, ordinal, path string) {
+	processCheckRequestWith(cfg, folder, ordinal, path, func(env config.Environment, name string) []checkSpec {
+		return checksForEnv(cfg, env, name, newAwsDeps(cfg))
+	})
+}
+
+func processCheckRequestWith(cfg *config.Config, folder, ordinal, path string, specs func(config.Environment, string) []checkSpec) {
 	log.Printf("[%s][%s_check][REQ]", filepath.Base(folder), ordinal)
 	resp := checkResponse{Status: "pass", Results: []checkResult{}}
 
@@ -194,6 +217,9 @@ func processCheckRequest(cfg *config.Config, folder, ordinal, path string) {
 	data, err := os.ReadFile(path)
 	if err == nil {
 		err = json.Unmarshal(data, &payload)
+	}
+	if payload.Env == "" {
+		payload.Env = defaultCheckEnv
 	}
 	var env config.Environment
 	if err == nil {
@@ -205,7 +231,7 @@ func processCheckRequest(cfg *config.Config, folder, ordinal, path string) {
 	if err != nil {
 		resp.Results = append(resp.Results, checkResult{Name: "request", Status: "fail", ExitCode: -1, Output: err.Error()})
 	} else {
-		resp.Results = runChecks(checksFor(cfg, env), ordinal, checkTimeout)
+		resp.Results = runChecks(specs(env, payload.Env), ordinal, checkTimeout)
 	}
 
 	for _, result := range resp.Results {

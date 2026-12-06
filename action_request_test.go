@@ -194,6 +194,10 @@ func TestRegistry_FronteggActions(t *testing.T) {
 
 	t.Run("when_actions_described_then_timeouts_and_realm_defaults_reported", func(t *testing.T) {
 		infos := registry.Describe()
+		if len(infos) != 6 || infos[1].Name != "aws-login" {
+			t.Fatalf("actions = %+v", infos)
+		}
+		infos = append(infos[:1], infos[2:]...)
 		if len(infos) != 5 || infos[0].Name != "archive" || infos[1].Name != "frontegg-init" || infos[2].Name != "frontegg-refresh" || infos[3].Name != "frontegg-status" || infos[4].Name != "unarchive" {
 			t.Fatalf("actions = %+v", infos)
 		}

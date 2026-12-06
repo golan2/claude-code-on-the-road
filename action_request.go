@@ -46,6 +46,7 @@ func newActionRegistry(cfg *config.Config, fronteggMgr *fronteggManager, guard *
 	}
 	registry := actions.NewRegistry()
 	registerFronteggActions(registry, cfg, fronteggMgr)
+	registerAwsActions(registry, cfg, newAwsDeps(cfg))
 	registerArchiveActions(registry, cfg, guard)
 	return registry
 }

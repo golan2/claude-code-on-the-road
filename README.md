@@ -89,7 +89,7 @@ A session can be **no-CC**: bootstrapped entirely by exec-requests, never invoki
 
 ### Action requests
 
-`NNNNN_action_request.json` carries `{"action": "<kebab-case name>", "args": {...}, "brief": "..."}` and is answered with `NNNNN_action_response.json`: `{"action", "status", "message", "result", "validActions", "durationMs"}`. Actions are operations GoApp runs in-process: `frontegg-init`, `frontegg-refresh`, `frontegg-status`, `archive` and `unarchive`. The registry lives in `internal/actions`: each entry has arg specs, a timeout and an optional lock group (archive and unarchive share one; a second one is refused with `archive busy`, not queued). Requests and args are decoded strictly, `brief` is required, and an unknown or missing name gets status `error` with `validActions`. Each action picks its own status words. Actions are dispatched at once in their own goroutines, outside the per-session Claude Code lock, with their own in-flight set. They get no pid file and no status, and a cancel request for an action number is refused. There is no dry run.
+`NNNNN_action_request.json` carries `{"action": "<kebab-case name>", "args": {...}, "brief": "..."}` and is answered with `NNNNN_action_response.json`: `{"action", "status", "message", "result", "validActions", "durationMs"}`. Actions are operations GoApp runs in-process: `frontegg-init`, `frontegg-refresh`, `frontegg-status`, `aws-login`, `archive` and `unarchive`. The registry lives in `internal/actions`: each entry has arg specs, a timeout and an optional lock group (archive and unarchive share one; a second one is refused with `archive busy`, not queued). Requests and args are decoded strictly, `brief` is required, and an unknown or missing name gets status `error` with `validActions`. Each action picks its own status words. Actions are dispatched at once in their own goroutines, outside the per-session Claude Code lock, with their own in-flight set. They get no pid file and no status, and a cancel request for an action number is refused. There is no dry run.
 
 ### Frontegg actions
 
@@ -100,6 +100,10 @@ Prod REST calls need a Frontegg JWT, which existing tooling reads from `~/.front
 - `frontegg-status` is read-only and never calls the IdP: it reads the stored JWT's `exp` and the refresh file's mtime and answers `valid`, `expired` or `missing`, with `validUntil` and `refreshFileAge`.
 
 The `frontegg` section of `config.json` holds the two realms, each with `baseURL` and `clientId`, plus `refreshAttempts` (default 5; the backoff between attempts is 30s, 60s, 120s, 120s). `environments.<env>.frontegg` still only turns on the read-only `~/.frontegg` expiry check in a check request.
+
+### AWS login action
+
+`aws-login` takes `args.env`, a configured environment name (default `prod`), and uses its `awsProfile`. It starts `aws sso login --profile P --no-browser`, waits up to 30 seconds for the sign-in URL, opens it in Google Chrome on the Mac (falling back to the default browser), and waits up to 5 minutes for sign-in. Approve the sign-in on the Mac. GoApp then confirms identity with STS and reads the local SSO cache. Success answers `signed_in` with `result.validUntil` (RFC3339); failures answer `error` with a short `message`. Requests older than 10 minutes are refused, as is a second login for the same profile (`login already in progress`). If both browser open commands fail, the URL goes only to the GoApp log file, not stdout or the response, and the response tells PC to check the log on the Mac. Responses never contain sign-in URLs, device codes or tokens.
 
 ### Session lifecycle
 
@@ -166,9 +170,9 @@ At every start GoApp compares the version line, `<!-- version: N -->`, which mus
 
 `config.json` has an `environments` map, one entry per environment (`stg`, `prod`): `awsProfile` (required), `kubeContext` (optional, leave it out where kubectl is closed, as for PROD) and `frontegg` (true turns on the token check). The default AWS profile has no credentials, so every aws and kubectl command must pass these explicitly. PC reads the map with a config request for its own commands. `vpnCheckHost` (default `imugit.imubit.com`) is the host the VPN check calls.
 
-`NNNNN_check_request.json` with `{"env": "stg"}` runs the checks for that environment in parallel (30 seconds each) and is answered with `NNNNN_check_response.json`: an overall `status` (`pass`, `fail`, `timeout`), a ready-to-relay `report` (a header and one line per check, failures with their fix, and a failed `kube` marked as probably the VPN when the VPN check failed) and a result per check with `name`, `status`, `exitCode`, `output` and `fix`. The checks are:
+`NNNNN_check_request.json` defaults an omitted or empty `env` field to `stg`; production must be named explicitly with `{"env": "prod"}`. A request with `{"env": "stg"}` runs the checks for that environment in parallel (30 seconds each) and is answered with `NNNNN_check_response.json`: an overall `status` (`pass`, `fail`, `timeout`), a ready-to-relay `report` (a header and one line per check, failures with their fix, and a failed `kube` marked as probably the VPN when the VPN check failed) and a result per check with `name`, `status`, `exitCode`, `output` and `fix`. The checks are:
 - `vpn`: `curl -sS -m 5 https://<vpnCheckHost>/api/v4/version` gets any HTTP response.
-- `aws-sso`: `aws sts get-caller-identity --profile P`.
+- `aws-sso`: `aws sts get-caller-identity --profile P` proves the login works now. The output and report also always include a local-cache TTL line such as `aws-sso (stg): 3h12m left, expires 2026-12-03T13:28Z`, resolved by the profile's start URL from `~/.aws/config` (including named `sso_session` sections). Under 30 minutes is visibly marked `expiring soon` but still passes; an expired or missing cached SSO session fails, as does a failed STS call. Fix by sending `aws-login` for the environment and approving sign-in in Chrome on the Mac. No extra network call is used to read the TTL.
 - `kube`: `kubectl --context C auth can-i get pods`, only when the environment has a `kubeContext`.
 - `frontegg`: only when the environment has `frontegg: true`. `~/.frontegg` (bare JWT, `{"token":...}` or an `Authorization: Bearer` line) holds a JWT whose `exp` is in the future.
 - `skill-scripts`: every `scripts/*.sh` under `skillPaths` is executable.
