@@ -8,7 +8,7 @@ An action is an operation GoApp itself runs on the Mac: Frontegg sign-in, archiv
 - `args`: optional. An unknown field is an error.
 - `brief`: required. A request without one gets an error.
 
-**Valid names and args.** Read them from GoApp with a config request, key `"actions"`. Each entry has `name`, `summary`, `timeoutSeconds` and `args` (each with `name`, `type`, `required`, `default`, `enum`, `description`). Trust that list over this file.
+**Valid names and args.** Send an action request with `"action": "help"` (or an empty `action`) and read `result`. The config request, key `"actions"`, returns the same list. Each entry has `name`, `summary`, `timeoutSeconds` and `args` (each with `name`, `type`, `required`, `default`, `enum`, `description`). Trust that list over this file.
 
 **The response.** GoApp answers `NNNNN_action_response.json`:
 ```json
@@ -16,7 +16,8 @@ An action is an operation GoApp itself runs on the Mac: Frontegg sign-in, archiv
 ```
 - `status` depends on the action: the Frontegg actions use their own words (see `frontegg.md`), archive and unarchive use `ok` or `error`.
 - `error` always comes with a `message`. Read it and act on it. Do not resend the same request.
-- An unknown or missing `action` gets `status` `error` and `validActions`, the list of valid names.
+- An empty or `help` `action` gets `status` `ok` and `result`, the list of valid actions with their args.
+- An unknown `action` gets `status` `error` and `validActions`, the list of valid names.
 - `result` depends on the action.
 
 **Running.** Actions start at once, even while a Claude Code request runs in the same session. They get no pid file and no status, and they cannot be cancelled. Each has a time limit and always ends with a response. Only one `archive` or `unarchive` runs at a time. A second one gets `archive busy`: retry a little later.

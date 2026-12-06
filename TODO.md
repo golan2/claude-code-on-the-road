@@ -11,6 +11,5 @@
 8. Allow 2 requests to run in parallel, even of the same type (exec, Devin, cc), as long as they use different workdirs. Two requests on the same workdir stay serial. Open question: does the Devin no-parallel rule in item 7 still apply across different workdirs?
 9. Limit which folders an exec request can access. An exec command can read any file the Mac user can read (for example ~/.frontegg), so output redaction alone cannot fully protect secrets. Find a practical way to restrict exec commands to approved folders or commands.
 10. Advanced: automatic Frontegg token refresh ==> plan started but there is a bug in something stuck...
-11. When the archived runs it takes time and the log says nothing so we need a log line "archiver: archiving unused sessions..." just as (before?) the archiver starts
+11. When the archived runs it takes time and the log says nothing so we need a log line "archiver: archiving unused sessions..." just as (before?) the archiver starts. In the end if nothing to arvhive also log it so I know it enede.
 12. The frontegg config can be flat because we cannot really add more sections without code changes - right?
-13. Action request with an empty action or "help" returns the list of supported actions (both give the same answer), so PC does not need a config request for `actions`

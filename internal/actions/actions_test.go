@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -62,16 +63,26 @@ func TestRegistry_Dispatch(t *testing.T) {
 		}
 	})
 
-	t.Run("when_missing_action_then_error_lists_valid_names", func(t *testing.T) {
+	t.Run("when_missing_action_then_ok_with_action_list", func(t *testing.T) {
 		resp := newTestRegistry().Dispatch(context.Background(), env, &Request{Brief: "b"})
-		if resp.Status != "error" {
-			t.Fatalf("got status %q, want error", resp.Status)
+		if resp.Status != "ok" {
+			t.Fatalf("got status %q, want ok", resp.Status)
 		}
-		if !strings.Contains(resp.Message, `"action" is required`) {
-			t.Errorf("message %q does not report the missing field", resp.Message)
+		infos, ok := resp.Result.([]Info)
+		if !ok || len(infos) != 2 || infos[0].Name != "echo" || infos[1].Name != "noop" {
+			t.Errorf("result = %#v, want the two described actions", resp.Result)
 		}
-		if len(resp.ValidActions) != 2 {
-			t.Errorf("got validActions %v, want 2 entries", resp.ValidActions)
+	})
+
+	t.Run("when_help_action_then_same_list_as_empty_action", func(t *testing.T) {
+		r := newTestRegistry()
+		empty := r.Dispatch(context.Background(), env, &Request{Brief: "b"})
+		help := r.Dispatch(context.Background(), env, &Request{Action: "help", Brief: "b"})
+		if help.Status != "ok" || help.Action != "help" {
+			t.Fatalf("response = %+v", help)
+		}
+		if !reflect.DeepEqual(empty.Result, help.Result) {
+			t.Errorf("help result %#v differs from empty result %#v", help.Result, empty.Result)
 		}
 	})
 

@@ -212,12 +212,13 @@ func (r *Registry) Dispatch(ctx context.Context, env Env, req *Request) Response
 	names := r.Names()
 
 	action, ok := r.byName[req.Action]
-	if req.Action == "" {
+	if req.Action == "" || req.Action == "help" {
 		return Response{
-			Status:       "error",
-			Message:      fmt.Sprintf(`"action" is required; valid actions: %s`, strings.Join(names, ", ")),
-			ValidActions: names,
-			DurationMs:   time.Since(start).Milliseconds(),
+			Action:     req.Action,
+			Status:     "ok",
+			Message:    "supported actions are listed in result",
+			Result:     r.Describe(),
+			DurationMs: time.Since(start).Milliseconds(),
 		}
 	}
 	if !ok {
