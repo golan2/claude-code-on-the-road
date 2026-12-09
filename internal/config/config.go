@@ -130,6 +130,17 @@ type Config struct {
 	Docs     []byte   `json:"-"`
 }
 
+// EnvironmentNames returns the configured environment names, sorted — the
+// order used in enums and "known: ..." error messages.
+func EnvironmentNames(cfg *Config) []string {
+	names := make([]string, 0, len(cfg.Environments))
+	for name := range cfg.Environments {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 func (c *Config) Settings() map[string]any {
 	settings := make(map[string]any)
 	v := reflect.ValueOf(c).Elem()

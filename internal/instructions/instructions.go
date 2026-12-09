@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/golan2/claude-code-on-the-road/internal/applog"
 )
 
 const (
@@ -65,7 +67,7 @@ func ParseVersion(data []byte) (version int, ok bool) {
 // behind. MainFile is written last: its version line is the marker, so an
 // interrupted sync is simply redone at the next start. A sub-folder found inside
 // the Drive folder is reported and left alone.
-func Sync(localDir, watchFolder string, logf func(format string, args ...any)) {
+func Sync(localDir, watchFolder string, logf applog.Logf) {
 	localMain, err := os.ReadFile(filepath.Join(localDir, MainFile))
 	if err != nil {
 		logf("ERROR: read local %s/%s: %v", localDir, MainFile, err)
@@ -143,7 +145,7 @@ func localMarkdownNames(dir string) ([]string, error) {
 
 // removeDeadFiles deletes the regular files in driveDir whose names are not in
 // keep, and returns their names. A sub-folder is never removed, only reported.
-func removeDeadFiles(driveDir string, keep []string, logf func(format string, args ...any)) []string {
+func removeDeadFiles(driveDir string, keep []string, logf applog.Logf) []string {
 	entries, err := os.ReadDir(driveDir)
 	if err != nil {
 		logf("ERROR: list drive %s: %v", FolderName, err)

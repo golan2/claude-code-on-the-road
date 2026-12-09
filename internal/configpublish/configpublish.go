@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/golan2/claude-code-on-the-road/internal/applog"
 	"github.com/golan2/claude-code-on-the-road/internal/config"
 )
 
@@ -14,7 +15,7 @@ const (
 	DocFileName    = "goapp_config_doc.json"
 )
 
-func Publish(cfg *config.Config, watchFolder string, logf func(format string, args ...any)) (int, error) {
+func Publish(cfg *config.Config, watchFolder string, logf applog.Logf) (int, error) {
 	settings := cfg.Settings()
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

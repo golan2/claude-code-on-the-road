@@ -1,7 +1,9 @@
 package startupmarker
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,6 +82,67 @@ func TestWriter(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "missing", FileName)
 		if err := New(path, startedAt, pid).Write(firstBeat); err == nil {
 			t.Error("want an error when the directory does not exist")
+		}
+	})
+}
+
+// The case where the previous PID is alive and not ours is not covered: it
+// would have to run ps against a real process.
+func TestWarnIfAnotherRunning(t *testing.T) {
+	captureLog := func(t *testing.T) *bytes.Buffer {
+		t.Helper()
+		var buf bytes.Buffer
+		prev := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prev) })
+		return &buf
+	}
+	writeMarker := func(t *testing.T, dir string, content []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, FileName), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("when_no_marker_then_nothing_is_logged", func(t *testing.T) {
+		dir := t.TempDir()
+		buf := captureLog(t)
+		WarnIfAnotherRunning(dir)
+		if buf.Len() != 0 {
+			t.Errorf("want no log output, got %q", buf.String())
+		}
+	})
+
+	t.Run("when_marker_is_not_json_then_nothing_is_logged", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMarker(t, dir, []byte("not json"))
+		buf := captureLog(t)
+		WarnIfAnotherRunning(dir)
+		if buf.Len() != 0 {
+			t.Errorf("want no log output, got %q", buf.String())
+		}
+	})
+
+	t.Run("when_marker_pid_is_not_positive_then_nothing_is_logged", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMarker(t, dir, []byte(`{"startedAt":"2026-10-22T09:00:00Z","pid":0}`))
+		buf := captureLog(t)
+		WarnIfAnotherRunning(dir)
+		if buf.Len() != 0 {
+			t.Errorf("want no log output, got %q", buf.String())
+		}
+	})
+
+	t.Run("when_marker_pid_is_our_own_then_nothing_is_logged", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, FileName)
+		if err := New(path, time.Now(), os.Getpid()).Write(time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		buf := captureLog(t)
+		WarnIfAnotherRunning(dir)
+		if buf.Len() != 0 {
+			t.Errorf("want no log output, got %q", buf.String())
 		}
 	})
 }

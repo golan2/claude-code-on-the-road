@@ -15,9 +15,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
-	"time"
+
+	"github.com/golan2/claude-code-on-the-road/internal/applog"
+	"github.com/golan2/claude-code-on-the-road/internal/atomicfile"
 )
 
 const stateFileName = "skills_state.json"
@@ -73,7 +74,7 @@ type Config struct {
 // an error only for a failure severe enough to abort the whole pass (e.g.
 // CopyDir itself can't be created) — a single file's copy or stat failure is
 // logged and skipped, not fatal to the rest of the pass.
-func Sync(cfg Config, logf func(format string, args ...any)) error {
+func Sync(cfg Config, logf applog.Logf) error {
 	if len(cfg.SkillPaths) == 0 {
 		return nil
 	}
@@ -318,17 +319,8 @@ func copyOneFile(srcFile, destFile string, stripManifest bool) error {
 		return fmt.Errorf("mkdir: %w", err)
 	}
 
-	tmp := destFile + ".tmp-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if err := os.WriteFile(tmp, content, info.Mode().Perm()); err != nil {
-		return fmt.Errorf("write temp: %w", err)
-	}
-	if err := os.Chmod(tmp, info.Mode().Perm()); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("chmod temp: %w", err)
-	}
-	if err := os.Rename(tmp, destFile); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("rename: %w", err)
+	if err := atomicfile.Write(destFile, content, info.Mode().Perm()); err != nil {
+		return fmt.Errorf("write: %w", err)
 	}
 	return nil
 }
@@ -336,7 +328,7 @@ func copyOneFile(srcFile, destFile string, stripManifest bool) error {
 // removeStale deletes every copy whose source file was not seen in this
 // pass (the source was deleted, or its root was removed from config) and
 // drops the matching state entry. Returns the number of files removed.
-func removeStale(st *state, seen map[string]bool, logf func(format string, args ...any)) int {
+func removeStale(st *state, seen map[string]bool, logf applog.Logf) int {
 	removed := 0
 	for src, fs := range st.Files {
 		if seen[src] {
@@ -355,7 +347,7 @@ func removeStale(st *state, seen map[string]bool, logf func(format string, args 
 // removeStale, walking bottom-up so a skill folder emptied of all its files
 // is removed too, not just left as an empty shell. copyDir itself and
 // skills_state.json are never touched.
-func removeEmptyDirs(copyDir string, logf func(format string, args ...any)) {
+func removeEmptyDirs(copyDir string, logf applog.Logf) {
 	var dirs []string
 	_ = filepath.WalkDir(copyDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() || path == copyDir {
@@ -401,13 +393,8 @@ func saveState(copyDir string, st *state) error {
 		return fmt.Errorf("marshal state: %w", err)
 	}
 	path := filepath.Join(copyDir, stateFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, bytes.TrimSpace(data), 0o644); err != nil {
-		return fmt.Errorf("write temp state: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("rename state: %w", err)
+	if err := atomicfile.Write(path, bytes.TrimSpace(data), 0o644); err != nil {
+		return fmt.Errorf("write state: %w", err)
 	}
 	return nil
 }

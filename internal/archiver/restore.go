@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golan2/claude-code-on-the-road/internal/session"
+	"github.com/golan2/claude-code-on-the-road/internal/protocol"
 )
 
 // restoreStagingPrefix names the folder, inside _archived, a restore is
@@ -37,7 +37,7 @@ type RestoreReport struct {
 	ZipDeleted bool   `json:"zipDeleted"`
 }
 
-// unarchivedMarker is the content of session.UnarchivedMarkerName. The file's
+// unarchivedMarker is the content of protocol.UnarchivedMarkerName. The file's
 // modification time is what keeps the restored session from looking idle; the
 // timestamp inside is for a human reading the folder.
 type unarchivedMarker struct {
@@ -51,7 +51,7 @@ type unarchivedMarker struct {
 // anything is written, so a zip that would write outside the session folder
 // is refused whole. The zip is extracted into a staging folder inside
 // _archived, each file read to the end (CRC check) and compared with its
-// header size, a marker is added (see session.UnarchivedMarkerName), and the
+// header size, a marker is added (see protocol.UnarchivedMarkerName), and the
 // finished folder is moved into place with one rename, so the poller only
 // ever sees it complete. The zip is deleted only after that rename. On any
 // failure or when ctx is done, the staging folder is removed and the zip is
@@ -232,7 +232,7 @@ func extractEntry(ctx context.Context, f *zip.File, dest string) (n int64, err e
 	return n, nil
 }
 
-// writeUnarchivedMarker writes session.UnarchivedMarkerName into folder. Its
+// writeUnarchivedMarker writes protocol.UnarchivedMarkerName into folder. Its
 // modification time is the restore time, which is what LatestActivity reads.
 // It replaces a marker restored from the zip (a session restored, then
 // archived again), since the old one describes an earlier restore.
@@ -241,7 +241,7 @@ func writeUnarchivedMarker(folder string, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("marshal unarchived marker: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(folder, session.UnarchivedMarkerName), data, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(folder, protocol.UnarchivedMarkerName), data, 0o644); err != nil {
 		return fmt.Errorf("write unarchived marker: %w", err)
 	}
 	return nil

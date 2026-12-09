@@ -19,6 +19,12 @@ import (
 	"time"
 )
 
+// RequestMaxAge is how old a request file may be when picked up before it is
+// refused: a stale request means the intent is long past, so acting on it now
+// would only confuse. Shared by every action that checks its request file's
+// age.
+const RequestMaxAge = 10 * time.Minute
+
 // ArgSpec describes one argument an action accepts, surfaced to PC through
 // the "actions" config-request key so it can build valid requests without
 // hardcoding each action's signature.

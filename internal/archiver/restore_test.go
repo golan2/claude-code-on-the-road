@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golan2/claude-code-on-the-road/internal/session"
+	"github.com/golan2/claude-code-on-the-road/internal/protocol"
 )
 
 // withArchivedZip returns a fresh watch folder holding only
@@ -98,7 +98,7 @@ func TestUnarchive(t *testing.T) {
 				t.Errorf("%s mtime = %v, want %v", rel, info.ModTime(), want.mtime)
 			}
 		}
-		data, err := os.ReadFile(filepath.Join(target, session.UnarchivedMarkerName))
+		data, err := os.ReadFile(filepath.Join(target, protocol.UnarchivedMarkerName))
 		if err != nil {
 			t.Fatal(err)
 		}

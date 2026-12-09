@@ -15,7 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golan2/claude-code-on-the-road/internal/session"
+	"github.com/golan2/claude-code-on-the-road/internal/applog"
+	"github.com/golan2/claude-code-on-the-road/internal/protocol"
 )
 
 // archivedFolderName is the folder, directly under the watch folder, that
@@ -47,7 +48,7 @@ type Options struct {
 	// means the folder is busy now. Nil at startup, when nothing is polling.
 	Claim func(folder string) (release func(), ok bool)
 	// Logf receives the log lines; nil discards them.
-	Logf func(format string, args ...any)
+	Logf applog.Logf
 	// Now stamps the too-large marker; zero means time.Now().
 	Now time.Time
 }
@@ -137,7 +138,7 @@ func ArchiveSessions(ctx context.Context, watchFolder string, opts Options) Repo
 // unarchivable one it drops. An unnamed folder that is simply too recent is
 // dropped silently: at startup that is almost every session.
 func (r *archiveRun) candidates() []string {
-	folders, err := session.DiscoverSessionFolders(r.watchFolder)
+	folders, err := protocol.DiscoverSessionFolders(r.watchFolder)
 	if err != nil {
 		r.logf("ERROR: archiver: %v", err)
 		for _, name := range r.opts.Sessions {
@@ -184,7 +185,7 @@ func (r *archiveRun) candidates() []string {
 			out = append(out, f)
 			continue
 		}
-		latest, ok, err := session.LatestActivity(f)
+		latest, ok, err := protocol.LatestActivity(f)
 		switch {
 		case err != nil:
 			r.skip(name, err.Error())
@@ -368,7 +369,7 @@ func formatLimitMB(b int64) string {
 // found inside _archived (a session moved there by hand). It returns the names
 // it archived and logs one summary line for each of the two parts that did
 // anything.
-func Run(ctx context.Context, watchFolder string, days, maxFolderMB int, now time.Time, logf func(format string, args ...any)) []string {
+func Run(ctx context.Context, watchFolder string, days, maxFolderMB int, now time.Time, logf applog.Logf) []string {
 	report := ArchiveSessions(ctx, watchFolder, Options{
 		OlderThan:      now.Add(-time.Duration(days) * 24 * time.Hour),
 		MaxFolderBytes: int64(maxFolderMB) * bytesPerMB,
